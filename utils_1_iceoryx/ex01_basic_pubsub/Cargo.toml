@@ -1,0 +1,9 @@
+[package]
+name = "ex01_basic_pubsub"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+iceoryx2.workspace = true
+shared.workspace = true

@@ -1,0 +1,14 @@
+# macOS aarch64 workaround for iceoryx2-pal-posix 0.8.1.
+#
+# Its build.rs invokes bindgen without an explicit `-target` clang arg, so on
+# Apple Silicon the SDK headers report "Unsupported architecture" and bindgen
+# also trips an assertion about pointer width ("arm64-apple-darwin" vs
+# "aarch64-apple-darwin"). Passing the target + sysroot through
+# BINDGEN_EXTRA_CLANG_ARGS makes both clang and bindgen agree.
+#
+# Linux / x86_64 macOS users can ignore this file — the env var is only used
+# during iceoryx2's bindgen step on aarch64-apple-darwin builds.
+[env]
+BINDGEN_EXTRA_CLANG_ARGS = "--target=arm64-apple-darwin -isysroot /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
+
+# TODO: remove once iceoryx2-pal-posix ships a bindgen fix that passes -target.
