@@ -1,0 +1,9 @@
+[package]
+name = "ex03_zero_copy_proof"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+iceoryx2.workspace = true
+shared.workspace = true

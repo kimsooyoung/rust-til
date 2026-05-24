@@ -1,0 +1,9 @@
+[package]
+name = "ex04_message_loss"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+iceoryx2.workspace = true
+shared.workspace = true

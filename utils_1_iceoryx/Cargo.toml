@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = [
+    "shared",
+    "ex01_basic_pubsub",
+    "ex02_multi_sub_frequencies",
+    "ex03_zero_copy_proof",
+    "ex04_message_loss",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+iceoryx2 = "0.8"
+shared = { path = "shared" }

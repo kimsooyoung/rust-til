@@ -1,0 +1,9 @@
+[package]
+name = "ex02_multi_sub_frequencies"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+iceoryx2.workspace = true
+shared.workspace = true

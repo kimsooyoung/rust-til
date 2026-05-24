@@ -1,0 +1,12 @@
+[package]
+name = "shared"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Shared payload types + helpers for utils_1_iceoryx examples."
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+iceoryx2.workspace = true
