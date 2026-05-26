@@ -170,9 +170,7 @@ fn demo_1b_vec_handle() {
 /// (without it Path A would compile away to nothing and Path B would
 /// have its `Vec` dropped before allocation).
 fn demo_2_receive_copy_cost() {
-    println!(
-        "Demo 2 — receive-side copy cost in-process (no iceoryx2, just measures the memcpy):"
-    );
+    println!("Demo 2 — receive-side copy cost in-process (no iceoryx2, just measures the memcpy):");
 
     // --- Allocate one BigFrame on the heap, init in place ---
     //
