@@ -6,6 +6,11 @@ members = [
     "ex02_multi_sub_frequencies",
     "ex03_zero_copy_proof",
     "ex04_message_loss",
+    "ex05_overflow_tradeoff",
+    "ex06_latest_value",
+    "ex07_text",
+    "ex08_request_response",
+    "ex09_config",
 ]
 
 [workspace.package]
@@ -14,5 +19,5 @@ version = "0.1.0"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-iceoryx2 = "0.8"
+iceoryx2 = "0.9"
 shared = { path = "shared" }

@@ -2,18 +2,36 @@
 # Each `run_…` recipe launches a fresh tmux session and attaches.
 # Subscribers start first; publishers sleep ~0.8 s on startup so the subscriber
 # side has time to attach before the first `send()`.
+#
+# Recipes:
+#   run_ex01  — basic pub/sub
+#   run_ex02  — one publisher, three subscribers at different rates
+#   run_ex03  — zero-copy proof (parts a, b, c)
+#   run_ex04  — fast publisher, slow subscriber → measurable loss
+#   run_ex05  — overflow trade-off (safe_overflow on vs off, 4-pane)
+#   run_ex06  — latest-value blackboard (buffer=1)
+#   run_ex07  — fixed-size string payloads ([u8;N]+len)
+#   run_ex08  — request/response server/client
+#   run_ex09  — explicit Config::from_file + NodeBuilder::config (2-pane pub/sub)
+#   run_ex09_default — no-config baseline: shows the "No config file was loaded" warning
+#   run_ex05_09 — build all ex05–ex09 binaries (tmux demos run individually)
+#   cleanup-ipc — wipe stale /tmp/iceoryx2 dynamic-config state (incl. ex09's root)
+#   kill-sessions — kill leftover iox2_* tmux sessions
 
 set shell := ['bash', '-cu']
 
 default:
     @just --list
 
+# build-all — release-build every workspace crate
 build-all:
     @cargo build --release --workspace
 
+# clippy — workspace lint with warnings denied
 clippy:
     @cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+# fmt — check rustfmt (no write)
 fmt:
     @cargo fmt --all -- --check
 
@@ -33,9 +51,7 @@ run_ex01:
     tmux select-layout -t "$SESSION" tiled
     tmux attach       -t "$SESSION"
 
-# ex02 — one 1 kHz publisher, three subscribers at 1 kHz / 100 Hz / 10 Hz
-# Layout: publisher gets the wide LEFT pane (main-vertical "main"), and the
-# three subscribers stack in the right column (1 kHz / 100 Hz / 10 Hz, top→bot).
+# ex02 — 1 kHz publisher, three subscribers at 1/100/10 Hz; end-to-end latency
 run_ex02:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -73,8 +89,7 @@ run_ex02:
     tmux select-pane  -t "$SESSION":0.0
     tmux attach       -t "$SESSION"
 
-# ex03 Part A — 2 panes: pub + sub, prints addresses + marker byte
-# Layout: publisher on TOP, subscriber on BOTTOM. Subscriber starts first.
+# ex03a — zero-copy proof: publisher/subscriber VA of same 1 MiB SHM page
 run_ex03a:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -91,9 +106,7 @@ run_ex03a:
     tmux select-pane  -t "$SESSION":0.0
     tmux attach       -t "$SESSION"
 
-# ex03 Part B — 3 panes: pub + zero-copy sub + forced-copy sub
-# Layout: publisher on TOP; both subscribers side-by-side on BOTTOM.
-# Subscribers start first so they attach before the publisher's startup sleep.
+# ex03b — zero-copy vs forced-copy throughput (.to_vec() per frame)
 run_ex03b:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -115,20 +128,17 @@ run_ex03b:
     tmux select-pane  -t "$SESSION":0.0
     tmux attach       -t "$SESSION"
 
-# ex03 Part C — narrative only, no tmux, no service
+# ex03c — when zero-copy breaks (POD rules + live demos, no IPC)
 run_ex03c:
     @cargo run --release --bin ex03c_notes
 
-# ex03 — Part A, Part B, Part C sequentially
+# ex03 — zero-copy proof: run parts A, B, C sequentially
 run_ex03:
     @just run_ex03a
     @just run_ex03b
     @just run_ex03c
 
-# ex04 — fast publisher, slow subscriber, measurable loss
-# Layout: publisher on TOP, subscriber on BOTTOM (vertical split). Subscriber
-# still starts first in the lower pane so it attaches before the publisher's
-# 800 ms startup sleep finishes.
+# ex04 — message loss: small buffer + slow sub + safe_overflow → ~90% drop
 run_ex04:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -145,7 +155,149 @@ run_ex04:
     tmux select-pane  -t "$SESSION":0.0
     tmux attach       -t "$SESSION"
 
-# Kill any leftover iox2_* tmux sessions.
+# ex05 — safe_overflow ON vs OFF side-by-side (loss vs back-pressure)
+run_ex05:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    command -v tmux >/dev/null || { echo "tmux required"; exit 1; }
+    cargo build --release --bin ex05_publisher --bin ex05_subscriber
+    SESSION=iox2_ex05
+    tmux kill-session -t "$SESSION" 2>/dev/null || true
+    tmux new-session  -d -s "$SESSION" -x 220 -y 60
+    # Pane 0 (top-left) — pub ON. Split right → pane 1 (top-right) — pub OFF.
+    tmux split-window -h -t "$SESSION":0.0
+    # Split pane 0 down → pane 2 (bottom-left) — sub ON.
+    tmux split-window -v -t "$SESSION":0.0
+    # Split pane 1 down → pane 3 (bottom-right) — sub OFF.
+    tmux split-window -v -t "$SESSION":0.1
+    # Subscribers race ahead so they attach before the publishers' startup sleep.
+    tmux send-keys    -t "$SESSION":0.2 "./target/release/ex05_subscriber on"  Enter
+    tmux send-keys    -t "$SESSION":0.3 "./target/release/ex05_subscriber off" Enter
+    sleep 0.3
+    tmux send-keys    -t "$SESSION":0.0 "./target/release/ex05_publisher on"   Enter
+    tmux send-keys    -t "$SESSION":0.1 "./target/release/ex05_publisher off"  Enter
+    tmux select-layout -t "$SESSION" tiled
+    tmux select-pane  -t "$SESSION":0.0
+    tmux attach       -t "$SESSION"
+
+# ex06 — latest-value blackboard: buffer=1 keeps only the freshest sample
+run_ex06:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    command -v tmux >/dev/null || { echo "tmux required"; exit 1; }
+    cargo build --release --bin ex06_publisher --bin ex06_subscriber
+    SESSION=iox2_ex06
+    tmux kill-session -t "$SESSION" 2>/dev/null || true
+    tmux new-session  -d -s "$SESSION" -x 200 -y 50
+    # Pane 0 (top) — publisher; pane 1 (bottom) — subscriber.
+    tmux split-window -v -t "$SESSION":0.0
+    tmux send-keys    -t "$SESSION":0.1 "./target/release/ex06_subscriber" Enter
+    sleep 0.3
+    tmux send-keys    -t "$SESSION":0.0 "./target/release/ex06_publisher"  Enter
+    tmux select-pane  -t "$SESSION":0.0
+    tmux attach       -t "$SESSION"
+
+# ex07 — string over SHM via [u8;64]+len (no String/Vec in payload)
+run_ex07:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    command -v tmux >/dev/null || { echo "tmux required"; exit 1; }
+    cargo build --release --bin ex07_publisher --bin ex07_subscriber
+    SESSION=iox2_ex07
+    tmux kill-session -t "$SESSION" 2>/dev/null || true
+    tmux new-session  -d -s "$SESSION" -x 200 -y 50
+    # Pane 0 (top) — publisher; pane 1 (bottom) — subscriber.
+    tmux split-window -v -t "$SESSION":0.0
+    tmux send-keys    -t "$SESSION":0.1 "./target/release/ex07_subscriber" Enter
+    sleep 0.3
+    tmux send-keys    -t "$SESSION":0.0 "./target/release/ex07_publisher"  Enter
+    tmux select-pane  -t "$SESSION":0.0
+    tmux attach       -t "$SESSION"
+
+# Server `.create()`s the service, client `.open()`s — splitting the roles
+# sidesteps an iceoryx2 footgun where `open_or_create()` against stale
+# `/tmp/iceoryx2` state can stack-overflow and leave the service in
+# `HangsInCreation`. We always `cleanup-ipc` first and give the server a
+# 1.5 s head-start so its `.create()` is published before the client opens.
+#
+# ex08 — request/response RPC: GetGain req/res over zero-copy SHM
+run_ex08:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    command -v tmux >/dev/null || { echo "tmux required"; exit 1; }
+    just cleanup-ipc
+    cargo build --release --bin ex08_server --bin ex08_client
+    SESSION=iox2_ex08
+    tmux kill-session -t "$SESSION" 2>/dev/null || true
+    tmux new-session  -d -s "$SESSION" -x 200 -y 50
+    # Pane 0 (top) — server; pane 1 (bottom) — client.
+    tmux split-window -v -t "$SESSION":0.0
+    tmux send-keys    -t "$SESSION":0.0 "./target/release/ex08_server" Enter
+    sleep 1.5
+    tmux send-keys    -t "$SESSION":0.1 "./target/release/ex08_client" Enter
+    tmux select-pane  -t "$SESSION":0.0
+    tmux attach       -t "$SESSION"
+
+# Must be launched from `utils_1_iceoryx/` so the relative path
+# `config/iceoryx2.toml` (priority 1 of iceoryx2's discovery order) resolves.
+# Both processes load the same TOML, so their SHM segments land under the
+# override `root-path = /tmp/iceoryx2_ex09` with `prefix = ex09_`.
+#
+# ex09 — explicit Config::from_file + NodeBuilder::config(&cfg), 2-pane pub/sub
+run_ex09:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    command -v tmux >/dev/null || { echo "tmux required"; exit 1; }
+    just cleanup-ipc
+    cargo build --release --bin ex09_publisher --bin ex09_subscriber
+    SESSION=iox2_ex09
+    tmux kill-session -t "$SESSION" 2>/dev/null || true
+    tmux new-session  -d -s "$SESSION" -x 200 -y 50
+    # Pane 0 (top) — subscriber; pane 1 (bottom) — publisher.
+    tmux split-window -v -t "$SESSION":0.0
+    tmux send-keys    -t "$SESSION":0.0 "./target/release/ex09_subscriber" Enter
+    sleep 0.3
+    tmux send-keys    -t "$SESSION":0.1 "./target/release/ex09_publisher"  Enter
+    tmux select-pane  -t "$SESSION":0.0
+    tmux attach       -t "$SESSION"
+
+# Single binary, no IPC, prints what `Config::global_config()` resolved to.
+# Run it from `utils_1_iceoryx/` to observe the project-local file being picked
+# up; run it from anywhere else (e.g. `cd /tmp && cargo run -p ex09_config
+# --bin ex09_show_default`) to observe the "[W] No config file was loaded"
+# warning and the compiled-in defaults `/tmp/iceoryx2/` + `iox2_`.
+#
+# ex09_default — no-config baseline (warning + defaults demo)
+run_ex09_default:
+    @cargo run --release --bin ex09_show_default
+
+# ex05–ex09 — pre-build all binaries (launch each demo with run_ex05…run_ex09)
+run_ex05_09:
+    @cargo build --release \
+        --bin ex05_publisher    --bin ex05_subscriber \
+        --bin ex06_publisher    --bin ex06_subscriber \
+        --bin ex07_publisher    --bin ex07_subscriber \
+        --bin ex08_server       --bin ex08_client \
+        --bin ex09_publisher    --bin ex09_subscriber \
+        --bin ex09_show_default
+    @echo ""
+    @echo "Built ex05–ex09 binaries. Launch demos individually:"
+    @echo "  just run_ex05            # overflow trade-off, 4-pane"
+    @echo "  just run_ex06            # latest-value pub/sub"
+    @echo "  just run_ex07            # text-payload pub/sub"
+    @echo "  just run_ex08            # request/response"
+    @echo "  just run_ex09            # explicit Config::from_file pub/sub"
+    @echo "  just run_ex09_default    # no-config baseline (warning + defaults)"
+
+# Also wipes `/tmp/iceoryx2_ex09`, the override root that the ex09 binaries
+# create when they load `utils_1_iceoryx/config/iceoryx2.toml`.
+#
+# cleanup-ipc — wipe stale iceoryx2 IPC state (recovers from HangsInCreation)
+cleanup-ipc:
+    @echo "Removing /tmp/iceoryx2 and /tmp/iceoryx2_ex09 (stale dynamic-config files)…"
+    @rm -rf /tmp/iceoryx2 /tmp/iceoryx2_ex09
+
+# kill-sessions — tear down leftover iox2_* tmux sessions
 kill-sessions:
     #!/usr/bin/env bash
     set -euo pipefail

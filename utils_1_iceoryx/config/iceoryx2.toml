@@ -1,0 +1,191 @@
+# Project-local iceoryx2 configuration for `utils_1_iceoryx`.
+#
+# Discovery order (`Config::global_config()` / `Config::from_file`):
+#   1. $PWD/config/iceoryx2.toml          ← this file (run from `utils_1_iceoryx/`)
+#   2. $HOME/.config/iceoryx2/iceoryx2.toml
+#   3. /etc/iceoryx2/iceoryx2.toml
+#
+# Keys use kebab-case (iceoryx2 serde). Omitted keys keep library defaults.
+#
+# Two layers:
+#   [global]   — infrastructure: where files live, cleanup, timeouts.
+#                Every process in the same IPC domain MUST agree on [global].
+#   [defaults] — default QoS when a service builder does NOT override a setting.
+#                ex04–ex08 often override in code (`.history_size()`, etc.);
+#                these values apply to services that leave builder QoS unset.
+#
+# Full template: `iox2 config generate local` (iceoryx2 CLI).
+# ex09 teaches explicit load: `Config::from_file` + `NodeBuilder::config(&cfg)`.
+
+# =============================================================================
+# [global] — deployment / multi-instance isolation
+# =============================================================================
+
+[global]
+
+# All iceoryx2 runtime files (nodes/, services/, SHM metadata) live under here.
+# Default: /tmp/iceoryx2/
+# Practical uses:
+#   - isolate this workspace from other iceoryx2 apps on the same host
+#   - point at a writable path in CI/containers (/var/run/..., /tmp/...)
+#   - separate sim vs hardware stacks (different root-path per config file)
+root-path = "/tmp/iceoryx2_ex09"
+
+# Prefix for every iceoryx2-managed filename under root-path.
+# Default: iox2_
+# Pair with root-path so two deployments never collide on disk.
+prefix = "ex09_"
+
+# How long to wait when opening/creating a service or shared resource before
+# giving up (stalled creation). Default: 500 ms (0 secs + 500_000_000 nanos).
+# Raise on slow disks or when debugging `HangsInCreation` after a crash.
+[global.creation-timeout]
+secs = 1
+nanos = 0
+
+# --- Node lifecycle (stale process recovery) ---------------------------------
+# When a process dies without tearing down (kill -9, segfault), node/service
+# files can block the next run. These flags trigger cleanup scans automatically.
+
+[global.node]
+# Scan and reclaim dead nodes when THIS process creates a new Node.
+# Default: true. Leave on for dev/robotics bring-up.
+cleanup-dead-nodes-on-creation = true
+# Same scan when this Node is dropped at process exit.
+cleanup-dead-nodes-on-destruction = true
+# Subdirectory under root-path for node metadata. Default: "nodes"
+# directory = "nodes"
+
+# --- Service storage layout ---------------------------------------------------
+# Rarely changed; documented so you know what lives under root-path/services/.
+
+[global.service]
+# Reclaim stale resources when opening an existing service.
+# Default: true
+cleanup-dead-nodes-on-open = true
+# Subdirectory under root-path for service static/dynamic config + SHM segments.
+# Default: "services"
+# directory = "services"
+# Suffixes for on-disk artifacts (defaults shown — uncomment only if customizing):
+# data-segment-suffix = ".data"
+# static-config-storage-suffix = ".service"
+# dynamic-config-storage-suffix = ".dynamic"
+
+# =============================================================================
+# [defaults.publish-subscribe] — sensor streams, telemetry (ex01–ex07 pattern)
+# =============================================================================
+# Code overrides win: ex04 sets buffer=8 in the builder; ex06 sets buffer=1.
+# These defaults matter for services that call `.open_or_create()` without QoS.
+
+[defaults.publish-subscribe]
+
+# Capacity planning — max participants per service (not per process).
+# Defaults: max-subscribers=8, max-publishers=2, max-nodes=20
+max-subscribers = 16
+max-publishers = 4
+max-nodes = 32
+
+# Subscriber queue depth. Default: 2
+# Higher → more latency tolerance before loss (see ex04).
+# Lower → "latest value" behaviour when combined with safe overflow (ex06).
+subscriber-max-buffer-size = 4
+
+# Samples a subscriber may hold borrowed from SHM at once. Default: 2
+# Keep small unless you intentionally pipeline multiple samples in one thread.
+subscriber-max-borrowed-samples = 2
+
+# Concurrent loaned publish slots per publisher. Default: 2
+publisher-max-loaned-samples = 2
+
+# History delivered to a subscriber that attaches late. Default: 0
+# ex01 uses 8 in code; set >0 globally if late joiners must catch up.
+publisher-history-size = 0
+
+# true  → drop oldest when buffer full (lossy, low latency) — ex05 "overflow on"
+# false → backpressure applies — ex05 "overflow off"
+# Default: true
+enable-safe-overflow = true
+
+# When enable-safe-overflow = false, publisher behaviour if delivery fails:
+#   "RetryUntilDelivered" — block/retry until space (real-time friendly)
+#   "DiscardData"         — drop the sample
+# Default: "RetryUntilDelivered"
+backpressure-strategy = "RetryUntilDelivered"
+
+# SHM growth when preallocated memory is insufficient. Default: "Static"
+#   "Static"      — no grow; predictable memory, may fail if undersized
+#   "BestFit"     — grow exactly as needed
+#   "PowerOfTwo"  — grow by powers of two; fewer reallocations, more RAM
+publisher-allocation-strategy = "Static"
+
+# Buffer for samples left by a publisher that disconnected mid-flight.
+# Default: 128
+subscriber-expired-connection-buffer = 128
+
+# =============================================================================
+# [defaults.request-response] — RPC / control plane (ex08 pattern)
+# =============================================================================
+
+[defaults.request-response]
+
+# Participant limits. Defaults: max-clients=8, max-servers=2, max-nodes=20
+max-clients = 8
+max-servers = 2
+max-nodes = 20
+
+# In-flight requests per client the server will track. Default: 4
+max-active-requests-per-client = 4
+
+# Response queue depth per pending request path. Default: 2
+max-response-buffer-size = 2
+
+# Parallel loaned request/response slots. Defaults: 2 each
+max-loaned-requests = 2
+server-max-loaned-responses-per-request = 2
+max-borrowed-responses-per-pending-response = 2
+
+# Overflow on request/response queues (like pub/sub safe overflow). Default: true
+enable-safe-overflow-for-requests = true
+enable-safe-overflow-for-responses = true
+
+# Allow requests whose PendingResponse was dropped before the server replies.
+# Useful for fire-and-forget control commands. Default: true
+enable-fire-and-forget-requests = true
+
+# Delivery failure when overflow is off — same enum as pub/sub.
+# Default: "RetryUntilDelivered" for both client and server legs
+client-backpressure-strategy = "RetryUntilDelivered"
+server-backpressure-strategy = "RetryUntilDelivered"
+
+client-allocation-strategy = "Static"
+server-allocation-strategy = "Static"
+
+client-expired-connection-buffer = 128
+server-expired-connection-buffer = 128
+
+# =============================================================================
+# [defaults.event] — wake / notify (pub-sub companion pattern)
+# =============================================================================
+# Not used by ex01–ex09 yet; typical for "data ready" signals without polling.
+
+[defaults.event]
+# Defaults: max-listeners=16, max-notifiers=16, max-nodes=36, event-id-max-value=255
+max-listeners = 16
+max-notifiers = 16
+max-nodes = 36
+event-id-max-value = 255
+
+# Optional watchdog: if a notifier is silent longer than this, listeners on a
+# WaitSet get woken. Omit (default) to disable.
+# [defaults.event.deadline]
+# secs = 1
+# nanos = 0
+
+# =============================================================================
+# [defaults.blackboard] — shared key/value board (latest-value variant)
+# =============================================================================
+
+[defaults.blackboard]
+# Defaults: max-readers=8, max-nodes=20
+max-readers = 8
+max-nodes = 20
