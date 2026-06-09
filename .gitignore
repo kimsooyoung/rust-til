@@ -41,5 +41,5 @@ package-lock.json
 # MuJoCo libraries (auto-downloaded, too large for git)
 **/mujoco_libs/
 
-# Claude Code agent memory
-.claude/agent-memory/
+# Claude Code agent memory (local per-agent notes; do not commit or share)
+**/.claude/agent-memory/

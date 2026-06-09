@@ -1,0 +1,13 @@
+[package]
+name = "utils_2_rerun"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Runnable rerun 0.32 logging examples (ex01-ex04): ex01-ex03 spawn the rerun viewer; ex04 saves an .rrd for later replay."
+default-run = "ex01"
+
+[dependencies]
+# Logging SDK only — the rerun *viewer* is the separately installed CLI
+# (`cargo install rerun-cli --locked`). `spawn()` shells out to that CLI, so we
+# do not need the heavy `native_viewer`/`web_viewer`/`server` features here.
+rerun = { version = "0.32", default-features = false, features = ["sdk"] }

@@ -1,0 +1,68 @@
+# Workspace dispatcher for utils_2_rerun examples.
+# Each `run_exNN` recipe builds and runs one `src/bin/exNN` binary. The binary
+# calls `RecordingStreamBuilder::spawn()`, which launches the rerun viewer CLI.
+# Install the viewer once: `just install-viewer`
+#
+# Recipes:
+#   run_ex01       — Points + Coordinate Frame (spawns the rerun viewer)
+#   run_ex02       — Time axis: set_time_sequence + Scalars (spawns the viewer)
+#   run_ex03       — Animated end-effector trajectory (spawns the viewer)
+#   run_ex04       — Advanced robot debug session, saved to an .rrd (no spawn)
+#   replay_ex04    — open the .rrd produced by ex04 in the rerun viewer
+#   run_ex01_04    — build every bin, then echo how to run each example
+#   install-viewer — one-shot install of the rerun CLI (required for spawn)
+#   check          — fmt + clippy gate
+
+set shell := ['bash', '-cu']
+
+default:
+    @just --list
+
+# build-all — release-build every binary under src/bin/
+build-all:
+    @cargo build --release
+
+# clippy — lint with warnings denied
+clippy:
+    @cargo clippy --all-targets --all-features -- -D warnings
+
+# fmt — check rustfmt (no write)
+fmt:
+    @cargo fmt --all -- --check
+
+# check — pre-commit gate: fmt then clippy
+check: fmt clippy
+
+# install-viewer — rerun CLI required by RecordingStreamBuilder::spawn()
+install-viewer:
+    @cargo install rerun-cli --locked
+
+# ex01 — Points + Coordinate Frame (spawns the rerun viewer)
+run_ex01:
+    @cargo run --release --bin ex01
+
+# ex02 — Time axis, set_time_sequence + Scalars (spawns the rerun viewer)
+run_ex02:
+    @cargo run --release --bin ex02
+
+# ex03 — Animated end-effector trajectory (spawns the rerun viewer)
+run_ex03:
+    @cargo run --release --bin ex03
+
+# ex04 — Advanced robot debug session, saved to an .rrd file (no viewer spawn)
+run_ex04 path="recording.rrd":
+    @cargo run --release --bin ex04 -- "{{path}}"
+
+# replay_ex04 — open the .rrd produced by ex04 in the rerun viewer
+replay_ex04 path="recording.rrd":
+    @rerun "{{path}}"
+
+# run_ex01_04 — build every example bin, then print how to run each one
+run_ex01_04:
+    @cargo build --release --bins
+    @echo "Built ex01-ex04. Run an example with:"
+    @echo "  just run_ex01   # Points + Coordinate Frame (spawns viewer)"
+    @echo "  just run_ex02   # Time axis: set_time_sequence + Scalars (spawns viewer)"
+    @echo "  just run_ex03   # Animated end-effector trajectory (spawns viewer)"
+    @echo "  just run_ex04   # Robot debug session -> recording.rrd (no spawn)"
+    @echo "  just replay_ex04  # open recording.rrd in the rerun viewer"
