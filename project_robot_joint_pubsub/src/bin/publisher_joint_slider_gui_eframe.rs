@@ -44,8 +44,11 @@ struct Cli {
     #[arg(long, default_value_t = 50)]
     publish_hz: u64,
 
-    /// MJCF model path (supports `<include/>`), relative to `project_robot_joint_pubsub/`
-    #[arg(long, default_value = "pro-models/example/scenes/left_hand_scene.xml")]
+    /// MJCF model path (supports `<include/>`), relative to `project_robot_joint_pubsub/` (lives under `third-party/`)
+    #[arg(
+        long,
+        default_value = "../third-party/pro-models/example/scenes/left_hand_scene.xml"
+    )]
     model: PathBuf,
 
     /// Robot identifier included in the published message (default: pro_hand)
@@ -84,7 +87,7 @@ struct GuiPublisherApp {
 ///
 /// ## Joint naming assumptions
 /// This uses **suffix matching** (e.g. `"i1_MCP"`) so it works for both `"L/i1_MCP"` and `"R/i1_MCP"`.
-/// The default model (`pro-models/example/scenes/left_hand_scene.xml`) uses:
+/// The default model (`../third-party/pro-models/example/scenes/left_hand_scene.xml`) uses:
 /// - Index: `i0_CMC_abd`, `i1_MCP`, `i2_PIP`, `i3_DIP`
 /// - Middle: `m0_CMC_abd`, `m1_MCP`, `m2_PIP`, `m3_DIP`
 /// - Ring: `r0_CMC_abd`, `r1_MCP`, `r2_PIP`, `r3_DIP`

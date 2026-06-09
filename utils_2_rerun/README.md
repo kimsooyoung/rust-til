@@ -6,8 +6,11 @@ each example as its own binary under `src/bin/exNN.rs`. Add a new example by
 dropping in `src/bin/ex02.rs`, `ex03.rs`, … — no new crate, no workspace member.
 
 Each example logs to the **rerun viewer**, which is a separate process. The code
-uses the SDK only (`rerun = { default-features = false, features = ["sdk"] }`);
-`RecordingStreamBuilder::spawn()` shells out to the installed viewer CLI.
+uses the SDK plus the URDF importer
+(`rerun = { default-features = false, features = ["sdk", "importers"] }`);
+`RecordingStreamBuilder::spawn()` shells out to the installed viewer CLI. ex05
+additionally uses `anyhow`, `clap`, and `eframe` for its slider UI; ex06 adds
+`image`, `serde`, and `serde_yaml` for the glove photo and taxel mapping.
 
 ## Prerequisites
 
@@ -29,7 +32,11 @@ just run_ex02   # time axis: set_time_sequence + Scalars (spawns the viewer)
 just run_ex03   # animated end-effector trajectory (spawns the viewer)
 just run_ex04   # robot debug session -> recording.rrd (saves, no viewer spawn)
 just replay_ex04     # open recording.rrd in the rerun viewer
-just run_ex01_04     # build every bin, then echo how to run each example
+just run_ex05   # URDF import + egui joint sliders (spawns the viewer)
+just run_ex06   # tactile glove 2D heatmap + 3D Points3D on URDF (spawns viewer)
+just run_ex06_save   # ex06 -> recording_ex06.rrd (no spawn)
+just replay_ex06     # open recording_ex06.rrd in the rerun viewer
+just run_ex01_06     # build every bin, then echo how to run each example
 just install-viewer  # one-shot rerun CLI install
 just build-all  # release-build every binary
 just check      # fmt + clippy
@@ -39,18 +46,34 @@ just clippy     # clippy with -D warnings
 
 `run_ex04` takes an optional output path, e.g. `just run_ex04 session.rrd`;
 `replay_ex04` accepts the matching path, e.g. `just replay_ex04 session.rrd`.
+`run_ex05` uses the default ProHand left-hand URDF. Override with a **positional**
+path only (just 1.x does not treat `path=...` as a named argument):
+
+```sh
+just run_ex05
+just run_ex05 ../third-party/pro-models/assets/urdf/gen_1_A_R/ASY_ProHand_1AR_SIM_optimized.urdf
+```
 
 Or directly with cargo:
 
 ```sh
 cargo run --release --bin ex01
 cargo run --release --bin ex04 -- recording.rrd
+cargo run --release --bin ex05 -- path/to/robot.urdf
+cargo run --release --bin ex06 -- --frames 120
+cargo run --release --bin ex06 -- --frames 120 --output recording_ex06.rrd
 ```
 
 For ex01-ex03 a viewer window opens showing the logged data; the example then
 sleeps a few seconds to keep the stream connected (Ctrl-C to quit early). ex04 is
 different: it **saves** an `.rrd` file with `RecordingStreamBuilder::save(path)`
 instead of spawning a viewer, then exits — replay it later with `just replay_ex04`.
+ex05 spawns the viewer like ex01-ex03, but stays open as long as its egui slider
+window is running: it imports a URDF once, then re-logs joint transforms live as
+you drag the sliders (close the slider window to quit). ex06 spawns the viewer
+(or saves an `.rrd` with `--output` / `just run_ex06_save`) and plays back dummy
+tactile data on the `frame` timeline: a 2D heatmap over the bundled glove photo
+plus 3D pressure points on the imported ProHand URDF, both visible at once.
 
 ## Examples
 
@@ -60,3 +83,5 @@ instead of spawning a viewer, then exits — replay it later with `just replay_e
 | ex02    | `src/bin/ex02.rs` | The temporal model: advance a custom `frame` timeline with `set_time_sequence` and log one `Scalars` sample per step, then scrub the Timeline slider in the viewer. |
 | ex03    | `src/bin/ex03.rs` | An animated end-effector tracing a circle: per-frame `Points3D` for the current tip plus a growing `LineStrips3D` trail showing the full swept path. |
 | ex04    | `src/bin/ex04.rs` | A larger robot debug session that **saves** to an `.rrd` instead of spawning: a static scene (`log_static`) of a coordinate frame, RGB markers, and a kinematic chain, plus per-frame `Scalars`, end-effector `Points3D`/`LineStrips3D`, and an animated `camera/rgb` `Image`. Replay with `just replay_ex04`. |
+| ex05    | `src/bin/ex05.rs` | Interactive, shaded URDF: `rec.log_file_from_contents` imports a robot's meshes + default transforms (to `tf_static`) once via rerun's built-in URDF importer, while `UrdfTree::from_file_path` + `compute_joint_transform` drive each actuated (`Revolute`/`Prismatic`) joint from an `eframe`/egui slider, re-logging `Transform3D`s to the `transforms` entity live. To match rerun's `animated_urdf` look, ProHand meshes (OBJ with no normals) get smooth vertex normals cached under `.cache/ex05_normals/` (meshes keep rerun's default white albedo, with all shading coming from those normals), and a `Spatial3DView` blueprint hides the duplicate `collision_geometries`. Defaults to the bundled ProHand left hand. |
+| ex06    | `src/bin/ex06.rs` | Tactile glove demo: static ProHand URDF + bundled glove photo (`assets/glove/hand_front_left.png`) and taxel mapping YAML; dummy playback on the `frame` timeline drives **the same** `pressures[100]` flat buffer into a 2D Gaussian heatmap composite (`tactile/2d/display`) and world-space FK `Points3D` dots (`tactile/3d/points`, prohand-studio `SEGMENTS` layout), plus `tactile/max_pressure` scalars. Spawn with `just run_ex06` or save/replay with `just run_ex06_save` + `just replay_ex06`. |
