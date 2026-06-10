@@ -1,12 +1,26 @@
 //! ex06 — Dual-hand tactile glove demo: 2D heatmaps + 3D Points3D on TWO ProHand URDFs
 //!
 //! Where ex05 imported the left + right ProHand and drove their joints, this one
-//! keeps BOTH hands *static* and overlays synthetic **tactile** data on each from
-//! two complementary angles at once, so you can correlate each flat sensor sheet
-//! with the 3D hand it lives on. It is the dual-hand evolution of the old
-//! single-hand ex06: left + right side by side in one viewer, each with its own
-//! URDF import, its own 2D heatmap, and its own 3D tactile cloud, all driven by
-//! independent dummy playback.
+//! keeps each hand RIGID (finger joints stay at 0) but mounts both on imaginary
+//! MOVING ROBOT ARMS: each hand's *base* sweeps a smooth, deterministic
+//! pseudo-random trajectory through space — translation AND rotation — so the whole
+//! hand (and, because the tactile dots are anchored to the root frame via a
+//! `CoordinateFrame`, its tactile cloud too) glides as if carried by an arm. On top
+//! of that motion it overlays synthetic **tactile** data on each hand from two
+//! complementary angles at once, so you can correlate each flat sensor sheet with
+//! the 3D hand it lives on. It is the dual-hand evolution of the old single-hand
+//! ex06: left + right side by side in one viewer, each with its own URDF import,
+//! its own 2D heatmap, and its own 3D tactile cloud, all driven by independent
+//! dummy playback.
+//!
+//! **The arm motion** (see [`arm_base_pose`]) is a sum of sines with a few
+//! incommensurate frequencies and a per-hand phase/seed offset (seeded from the
+//! [`HandSide`]), so the LEFT and RIGHT arms move independently and the recording
+//! replays identically every run — the saved `.rrd` is reproducible. Each axis of
+//! the base translation gets a small offset capped at roughly `gap/3` so the two
+//! hands never cross, and the base rotation is a gentle roll/pitch/yaw wobble of a
+//! few tens of degrees. The motion is a function of the playback `frame`, so
+//! scrubbing the "frame" timeline animates the arms.
 //!
 //! For EACH hand we render:
 //!
@@ -57,10 +71,9 @@
 //! lerping between segment centroids (thumb → fingers → palm rows), so they always
 //! sweep over real sensor positions; a slow palm pulse rides underneath. Every
 //! frame is pinned to the "frame" timeline via `set_time_sequence`. Per frame and
-//! per hand we log the composited 2D `Image`, the 3D `Points3D`, and a
-//! `tactile/max_pressure/<side>` `Scalars` time series. When spawning the viewer
-//! (no `--output`) we sleep ~30ms per frame so the motion animates live; when
-//! saving an `.rrd` the loop writes as fast as possible.
+//! per hand we log the composited 2D `Image` and the 3D `Points3D`. When spawning
+//! the viewer (no `--output`) we sleep ~30ms per frame so the motion animates live;
+//! when saving an `.rrd` the loop writes as fast as possible.
 //!
 //! **The dual-hand transform fix (ported from ex05):** rerun's URDF importer logs
 //! each robot's joint-default transforms to a single hard-coded `tf_static`
@@ -70,10 +83,13 @@
 //! first-imported hand from the view target (`tf#/`). The fix: give EACH hand its
 //! OWN transform entity (`"left_transforms"` / `"right_transforms"`) carrying its
 //! COMPLETE chain — a bridge `Transform3D` (`parent_frame = "tf#/"`,
-//! `child_frame = <root link frame>`, Y offset baked into the translation) plus
-//! every joint via `compute_joint_transform(joint, 0.0, true)` (this hand is
-//! static, so no sliders and `0.0` everywhere). We log this chain TEMPORALLY (plain
-//! `log`) and RE-LOG it every frame on the "frame" timeline, exactly like ex05.
+//! `child_frame = <root link frame>`) carrying the per-frame ANIMATED base pose
+//! ([`arm_base_pose`]: translation `[0, offset_y, 0]` plus a small per-axis offset,
+//! and a gentle rotation), plus every joint via
+//! `compute_joint_transform(joint, 0.0, true)` (the hand is RIGID, so the fingers
+//! are `0.0` everywhere — only the base moves). We log this chain TEMPORALLY (plain
+//! `log`) and RE-LOG it every frame on the "frame" timeline, exactly like ex05;
+//! because the base pose now depends on `frame`, re-logging is genuinely required.
 //! Temporal is the ALLOWED combination against the importer's static `/tf_static`
 //! (rerun rejects a *second static* definition of the same `L_*` / `R_*` child
 //! frames, so `log_static` here would error), and re-logging each frame keeps the
@@ -95,11 +111,10 @@
 //!     keep rerun's default white albedo and their shading comes entirely from the
 //!     vertex normals baked in above.
 //!
-//! The blueprint lays out, in a grid: ONE shared 3D `Spatial3DView`
-//! ("ProHand + Tactile (3D)", GradientDark background) showing both hands and both
-//! 3D clouds while hiding both robots' `collision_geometries`, all of
-//! `/tactile/2d/**`, and `/tactile/max_pressure/**`; TWO 2D `Spatial2DView`s (one
-//! per hand's heatmap); and ONE `TimeSeries` view for both max-pressure scalars.
+//! The blueprint lays out, in a grid exactly THREE views: ONE shared 3D
+//! `Spatial3DView` ("ProHand + Tactile (3D)", GradientDark background) showing both
+//! hands and both 3D clouds while hiding both robots' `collision_geometries` and
+//! all of `/tactile/2d/**`; and TWO 2D `Spatial2DView`s (one per hand's heatmap).
 //! The 3D view's background is logged by hand (the SDK's `Spatial3DView` wrapper
 //! has no `with_background`), so the blueprint is built and shipped manually with
 //! fixed view UUIDs.
@@ -124,7 +139,7 @@ use re_sdk_types::blueprint::components::{
 };
 use re_sdk_types::components::Name;
 use re_sdk_types::datatypes::Uuid as BlueprintUuid;
-use rerun::archetypes::{Image, Points3D, Scalars, Transform3D};
+use rerun::archetypes::{Image, Points3D, Transform3D};
 use rerun::components::Color;
 use rerun::external::re_importer::UrdfTree;
 use rerun::external::re_log_types::{self, BlueprintActivationCommand, LogMsg};
@@ -155,9 +170,17 @@ const TAXEL_MAPPING_REL: &str = "assets/glove/taxel_mapping_v0.yaml";
 /// trees exist (see the module doc / ex05).
 const VIEW_TARGET_FRAME: &str = "tf#/";
 
-/// Integer factor to shrink the 1200x1200 photo (and matching heatmap) by, so a
-/// 120-frame stream stays a reasonable size. Background and heatmap share these
-/// dimensions so they overlay pixel-for-pixel in the 2D view.
+/// Per-frame sleep (milliseconds) on the LIVE spawn path only, used to pace the
+/// stream so the motion animates in wall-clock time. With the default
+/// `--frames = 600`, `600 * 50ms = 30s` of playback at 20 fps — high enough that
+/// the fast, energetic arm swings stay smooth rather than choppy. The `.rrd` save
+/// path skips this sleep entirely and writes as fast as possible. Wall-clock
+/// duration ≈ `frames * LIVE_FRAME_SLEEP_MS`.
+const LIVE_FRAME_SLEEP_MS: u64 = 50;
+
+/// Integer factor to shrink the 1200x1200 photo (and matching heatmap) by, so the
+/// stream stays a reasonable size. Background and heatmap share these dimensions
+/// so they overlay pixel-for-pixel in the 2D view.
 const DOWNSCALE: u32 = 2;
 
 /// Visual radius (in downscaled pixels) of each taxel's Gaussian dot.
@@ -559,8 +582,13 @@ const SEGMENTS: &[SegmentDef] = &[
 #[command(name = "ex06")]
 #[command(about = "Dual-hand tactile glove demo: 2D heatmaps + 3D Points3D on two ProHand URDFs")]
 struct Cli {
-    /// Number of dummy playback frames on the "frame" timeline.
-    #[arg(long, default_value_t = 120)]
+    /// Number of dummy playback frames on the "frame" timeline. Wall-clock
+    /// duration when spawning the viewer ≈ `frames * LIVE_FRAME_SLEEP_MS` (the
+    /// default 600 × 50ms = 30s @ 20 fps), so `--frames` scales BOTH playback
+    /// length and smoothness. `arm_base_pose` and the hotspot tour use the
+    /// normalized `frame / frames`, so the trajectory SHAPE is unchanged by a
+    /// higher frame count — it is just sampled more finely.
+    #[arg(long, default_value_t = 600)]
     frames: i64,
 
     /// Path to the LEFT hand `.urdf` (defaults to the bundled ProHand left hand).
@@ -668,7 +696,6 @@ struct TactileHand {
     display_entity: String,
     background_entity: String,
     points_entity: String,
-    max_pressure_entity: String,
 }
 
 fn main() -> Result<()> {
@@ -786,14 +813,15 @@ fn main() -> Result<()> {
             // Re-log this hand's COMPLETE transform chain on its OWN entity, every
             // frame, TEMPORALLY (the dual-hand fix, mirroring ex05). The cursor was
             // set by `set_time_sequence("frame", frame)` above, so the chain lands
-            // on the "frame" timeline at this frame; re-logging it each frame keeps
-            // it present at every position for scrubbing/playback, and a temporal
-            // chain coexists with the importer's static `/tf_static` (a second
-            // *static* chain would be rejected). The hand is static, so the chain
-            // is identical every frame — see [`log_hand_transform_chain`].
-            log_hand_transform_chain(&rec, hand).with_context(|| {
-                format!("logging transform chain for the {} hand", hand.side.label())
-            })?;
+            // on the "frame" timeline at this frame. Re-logging is genuinely required
+            // here: the base bridge pose is now ANIMATED ([`arm_base_pose`]), so the
+            // chain differs every frame, and re-logging keeps it present at every
+            // position for scrubbing/playback. A temporal chain coexists with the
+            // importer's static `/tf_static` (a second *static* chain would be
+            // rejected) — see [`log_hand_transform_chain`].
+            log_hand_transform_chain(&rec, hand, frame, cli.frames, cli.gap).with_context(
+                || format!("logging transform chain for the {} hand", hand.side.label()),
+            )?;
 
             let hotspots = frame_hotspots(
                 frame,
@@ -802,17 +830,14 @@ fn main() -> Result<()> {
                 hand.palm_centroid,
                 width as f32,
             );
-            let mut max_pressure = 0.0_f32;
             for (taxel, slot) in hand.taxels.iter().zip(hand_pressures.iter_mut()) {
                 // Padding placeholders have no physical sensor, so they never read
                 // pressure (keeps unmapped flat slots dark in both views).
-                let p = if taxel.present {
+                *slot = if taxel.present {
                     pressure_at(taxel.px, taxel.py, &hotspots)
                 } else {
                     0.0
                 };
-                *slot = p;
-                max_pressure = max_pressure.max(p);
             }
 
             render_display(
@@ -838,17 +863,15 @@ fn main() -> Result<()> {
                 &hand.taxel_positions,
                 hand_pressures,
             )?;
-            rec.log(
-                hand.max_pressure_entity.as_str(),
-                &Scalars::new([f64::from(max_pressure)]),
-            )?;
         }
 
-        // When spawning the live viewer, pace the stream (~30ms/frame, like ex03)
-        // so the hotspots animate as they are logged. When saving an .rrd, skip
-        // the sleep so the whole recording is written as fast as possible.
+        // When spawning the live viewer, pace the stream (LIVE_FRAME_SLEEP_MS per
+        // frame) so the hotspots animate as they are logged. Wall-clock duration
+        // ≈ frames * LIVE_FRAME_SLEEP_MS (the default 600 × 50ms = 30s @ 20 fps).
+        // When saving an .rrd, skip the sleep so the whole recording is written
+        // as fast as possible.
         if !saving {
-            std::thread::sleep(std::time::Duration::from_millis(30));
+            std::thread::sleep(std::time::Duration::from_millis(LIVE_FRAME_SLEEP_MS));
         }
     }
 
@@ -936,13 +959,14 @@ fn build_hand(
         display_entity: format!("tactile/2d/{token}/display"),
         background_entity: format!("tactile/2d/{token}/background"),
         points_entity: format!("tactile/3d/{token}/points"),
-        max_pressure_entity: format!("tactile/max_pressure/{token}"),
     })
 }
 
 /// Log one hand's COMPLETE transform chain to its OWN transform entity: the bridge
-/// `Transform3D` (`parent_frame = "tf#/"`, `child_frame = root_frame`, Y offset
-/// baked in) plus every joint at zero (`compute_joint_transform(joint, 0.0, true)`).
+/// `Transform3D` (`parent_frame = "tf#/"`, `child_frame = root_frame`) carrying the
+/// per-frame ANIMATED base pose from [`arm_base_pose`] (a small per-axis translation
+/// offset around `[0, offset_y, 0]` plus a gentle rotation), plus every joint at
+/// zero (`compute_joint_transform(joint, 0.0, true)`).
 ///
 /// This is the dual-hand fix (see the module doc / ex05): the URDF importer's
 /// hard-coded `tf_static` chunk is REPLACED by the second hand's import, so each
@@ -967,18 +991,30 @@ fn build_hand(
 ///      chain after each `set_time_sequence("frame", frame)` pins it to every
 ///      frame on the active timeline.
 ///
-/// The hand is static, so the re-logged chain is identical every frame — that is
-/// fine and matches ex05's pattern (correctness over micro-efficiency).
-fn log_hand_transform_chain(rec: &RecordingStream, hand: &TactileHand) -> Result<()> {
+/// Unlike the finger joints (which stay rigid at `0.0`), the BASE pose now genuinely
+/// depends on `frame`, so re-logging is not just a correctness safeguard but the
+/// mechanism that animates the arm.
+fn log_hand_transform_chain(
+    rec: &RecordingStream,
+    hand: &TactileHand,
+    frame: i64,
+    frames: i64,
+    gap: f64,
+) -> Result<()> {
+    // Animated base pose: translation around `[0, offset_y, 0]` plus a wobble
+    // rotation, both deterministic functions of `frame` (see [`arm_base_pose`]).
+    let (translation, rotation) = arm_base_pose(hand.side, frame, frames, gap, hand.offset_y);
     let bridge = Transform3D::update_fields()
-        .with_translation([0.0, hand.offset_y as f32, 0.0])
+        .with_translation(translation)
+        .with_mat3x3(rotation)
         .with_parent_frame(VIEW_TARGET_FRAME)
         .with_child_frame(hand.root_frame.as_str());
     rec.log(hand.transform_entity.as_str(), &bridge)
         .with_context(|| format!("logging bridge for the {} hand", hand.side.label()))?;
 
-    // Every joint at 0.0 (this hand is static — no sliders). This carries the full
-    // kinematic chain (`link_n → … → root_link → tf#/`) on the hand's own entity.
+    // Every finger joint at 0.0 (the hand is RIGID — no sliders, only the base
+    // moves). This carries the full kinematic chain (`link_n → … → root_link → tf#/`)
+    // on the hand's own entity.
     for joint in hand.urdf.joints() {
         let transform = hand
             .urdf
@@ -989,6 +1025,87 @@ fn log_hand_transform_chain(rec: &RecordingStream, hand: &TactileHand) -> Result
     }
     Ok(())
 }
+
+/// Incommensurate cycle counts (over the full normalized playback) for the
+/// sum-of-sines arm trajectory. Being mutually irrational-ish keeps the motion
+/// from settling into a short repeating loop, so the arms look organically
+/// "carried" rather than mechanically cyclic. Shared by translation and rotation.
+/// These are deliberately high (~4× the original `[2.0, 3.41, 5.27]`) so the arms
+/// complete many energetic swings over the 30s playback: with a 30s playback the
+/// fastest term (`21` cycles) is a ~1.4s period and the slowest (`8`) a ~3.75s
+/// period, i.e. clearly lively swinging rather than a slow drift.
+const ARM_FREQS: [f64; 3] = [8.0, 13.0, 21.0];
+
+/// Smooth, deterministic, dependency-free pseudo-random base pose for one hand's
+/// arm at playback `frame`. The hand is rigid; only this base/root pose animates.
+///
+/// Returns `(translation, rotation)` ready to feed a [`Transform3D`]:
+/// - **translation** `[x, y, z]` (meters) = `[0, offset_y, 0]` plus a small smooth
+///   per-axis offset. Each axis offset is a sum of three sines at the incommensurate
+///   [`ARM_FREQS`] with a per-axis and per-hand phase, so the trajectory never
+///   repeats over the loop and the LEFT and RIGHT arms move independently (the phase
+///   is seeded from the [`HandSide`]). The per-axis amplitude is capped at `gap/3`
+///   so with the default `gap = 0.3` the two hands stay separated and in view.
+/// - **rotation** = a column-major 3×3 (rerun's [`Transform3D::with_mat3x3`] layout)
+///   built from a gentle roll/pitch/yaw wobble via [`Mat4::from_rpy_xyz`] (the
+///   file's existing URDF rotation convention), each angle a small sum of sines
+///   capped at [`ARM_MAX_TILT_RAD`] (~40°).
+///
+/// `frame`/`frames` give the normalized playback parameter `t = frame / frames`
+/// driving every sine, so scrubbing the "frame" timeline animates the motion and
+/// the same `frame` always yields the same pose (a reproducible `.rrd`).
+fn arm_base_pose(
+    side: HandSide,
+    frame: i64,
+    frames: i64,
+    gap: f64,
+    offset_y: f64,
+) -> ([f32; 3], [f32; 9]) {
+    // Normalized playback parameter in [0, 1). Using a fraction of the *loop* (not
+    // the raw frame) keeps the trajectory bounded and frame-count-independent.
+    let t = frame as f64 / frames.max(1) as f64;
+
+    // Per-hand seed → distinct phase offsets so left/right move independently.
+    let seed = match side {
+        HandSide::Left => 0.0,
+        HandSide::Right => 1.0,
+    };
+
+    // Translation amplitude capped at gap/3 so the hands never cross (scales with
+    // the requested separation). gap is non-negative by construction.
+    let amp = (gap / 3.0).abs();
+
+    // A bounded sum-of-sines in [-1, 1]: three incommensurate frequencies averaged,
+    // each with an axis/hand-specific phase. `axis` and `seed` shift the phase so no
+    // two channels are in lock-step.
+    let wobble = |axis: f64| -> f64 {
+        let phase = seed * 1.7 + axis * 0.9;
+        let s: f64 = ARM_FREQS
+            .iter()
+            .enumerate()
+            .map(|(k, &f)| (std::f64::consts::TAU * f * t + phase + k as f64 * 2.1).sin())
+            .sum();
+        s / ARM_FREQS.len() as f64
+    };
+
+    let dx = amp * wobble(0.0);
+    let dy = amp * wobble(1.0);
+    let dz = amp * wobble(2.0);
+    let translation = [dx as f32, (offset_y + dy) as f32, dz as f32];
+
+    // Roll/pitch/yaw wobble, each capped at ARM_MAX_TILT_RAD (~40°).
+    let roll = ARM_MAX_TILT_RAD * wobble(3.0);
+    let pitch = ARM_MAX_TILT_RAD * wobble(4.0);
+    let yaw = ARM_MAX_TILT_RAD * wobble(5.0);
+    let rotation =
+        Mat4::from_rpy_xyz([roll, pitch, yaw], [0.0, 0.0, 0.0]).rotation_mat3x3_col_major();
+
+    (translation, rotation)
+}
+
+/// Maximum per-axis base tilt (radians) for the arm wobble — about 40°, for a
+/// more dynamic, visibly swinging sway (still well short of a flip).
+const ARM_MAX_TILT_RAD: f64 = 0.7;
 
 /// Parse one hand's taxel map and flatten it into a single [`TAXEL_COUNT`] buffer
 /// in prohand-studio's `flattenTactileData` order: segments concatenated in
@@ -1414,6 +1531,19 @@ impl Mat4 {
         Mat4(out)
     }
 
+    /// Extract the upper-left 3×3 rotation block as a COLUMN-major `[f32; 9]`, the
+    /// layout rerun's [`Transform3D::with_mat3x3`] expects (`flat_columns[col*3 +
+    /// row]`). `self` stores its 4×4 row-major, so element `(row, col)` lives at
+    /// `self.0[row*4 + col]`.
+    fn rotation_mat3x3_col_major(&self) -> [f32; 9] {
+        let m = &self.0;
+        [
+            m[0], m[4], m[8], // column 0 (rows 0,1,2)
+            m[1], m[5], m[9], // column 1
+            m[2], m[6], m[10], // column 2
+        ]
+    }
+
     /// Transform a point (implicit `w = 1`), dropping the homogeneous component.
     fn transform_point(&self, p: [f32; 3]) -> [f32; 3] {
         let m = &self.0;
@@ -1790,10 +1920,9 @@ fn taxel_positions_from_fk(side: HandSide, fk: &FkModel) -> Result<Vec<[f32; 3]>
         .collect()
 }
 
-/// Build and send the blueprint: ONE shared 3D view (both hands + both tactile
-/// clouds, collision geometry hidden, GradientDark background), TWO 2D views (one
-/// heatmap per hand), and ONE time-series view (both max-pressure scalars), laid
-/// out in a grid.
+/// Build and send the blueprint: exactly THREE views in a grid — ONE shared 3D
+/// view (both hands + both tactile clouds, collision geometry hidden, GradientDark
+/// background) and TWO 2D views (one heatmap per hand).
 ///
 /// The SDK's `Spatial3DView` wrapper exposes no `with_background`, and it hides
 /// the random view UUID it generates, so we cannot log a `Background` archetype to
@@ -1821,20 +1950,13 @@ fn send_prohand_blueprint(rec: &RecordingStream, hands: &[TactileHand]) -> Resul
     let view_3d = blueprint_uuid(0x01);
     let view_2d_left = blueprint_uuid(0x02);
     let view_2d_right = blueprint_uuid(0x03);
-    let view_plot = blueprint_uuid(0x04);
     let grid = blueprint_uuid(0x10);
 
     // 3D view: show BOTH URDFs and BOTH world-space tactile clouds (each anchored
     // to its hand's root frame via a CoordinateFrame, so they have a transform
-    // path to the view target). Hide both robots' collision subtrees, the 2D
-    // heatmaps (`/tactile/2d/**`), and the `/tactile/max_pressure/**` Scalars
-    // streams (which have no 3D transform path), then give the view the dark
-    // gradient background.
-    let mut contents_3d = vec![
-        "/**".to_owned(),
-        "- /tactile/2d/**".to_owned(),
-        "- /tactile/max_pressure/**".to_owned(),
-    ];
+    // path to the view target). Hide both robots' collision subtrees and the 2D
+    // heatmaps (`/tactile/2d/**`), then give the view the dark gradient background.
+    let mut contents_3d = vec!["/**".to_owned(), "- /tactile/2d/**".to_owned()];
     for hand in hands {
         contents_3d.push(format!("- /{}/collision_geometries/**", hand.robot_name));
     }
@@ -1872,17 +1994,9 @@ fn send_prohand_blueprint(rec: &RecordingStream, hands: &[TactileHand]) -> Resul
         "/tactile/2d/right",
         &["$origin/display".to_owned()],
     )?;
-    log_view_blueprint(
-        &bp,
-        &view_plot,
-        "TimeSeries",
-        "Max Pressure",
-        "/tactile/max_pressure",
-        &["$origin/**".to_owned()],
-    )?;
 
-    // Grid container holding the four views, set as the viewport root.
-    let children: Vec<IncludedContent> = [&view_3d, &view_2d_left, &view_2d_right, &view_plot]
+    // Grid container holding the three views, set as the viewport root.
+    let children: Vec<IncludedContent> = [&view_3d, &view_2d_left, &view_2d_right]
         .into_iter()
         .map(|v| IncludedContent::from(format!("view/{}", v.path).as_str()))
         .collect();
@@ -2778,6 +2892,85 @@ mod tests {
         let first = positions[seg.data_offset];
         let distinct = (1..seg.count).any(|t| positions[seg.data_offset + t] != first);
         assert!(distinct, "segment taxels collapsed to one point");
+    }
+
+    /// The arm trajectory must be bounded (each translation axis offset within the
+    /// `gap/3` cap), finite at frame 0, smooth/continuous between adjacent frames,
+    /// and the two hands must differ at some frame so they animate independently.
+    #[test]
+    fn arm_base_pose_is_bounded_smooth_and_per_hand() {
+        let frames = 120;
+        let gap = 0.3;
+        let offset_y = gap / 2.0;
+        let amp = (gap / 3.0) as f32;
+        // A small tolerance above the cap for f32 rounding.
+        let cap = amp + 1e-4;
+
+        // Frame 0 is finite for both hands.
+        for side in [HandSide::Left, HandSide::Right] {
+            let oy = if side == HandSide::Left {
+                offset_y
+            } else {
+                -offset_y
+            };
+            let (t0, r0) = arm_base_pose(side, 0, frames, gap, oy);
+            assert!(
+                t0.iter().all(|c| c.is_finite()),
+                "frame 0 translation finite"
+            );
+            assert!(r0.iter().all(|c| c.is_finite()), "frame 0 rotation finite");
+        }
+
+        // Bounded: |x|, |z| <= gap/3, and |y - offset_y| <= gap/3 over the loop.
+        let (left_oy, right_oy) = (offset_y, -offset_y);
+        for f in 0..frames {
+            let (t, _) = arm_base_pose(HandSide::Left, f, frames, gap, left_oy);
+            assert!(t[0].abs() <= cap, "frame {f}: x {} exceeds cap {cap}", t[0]);
+            assert!(t[2].abs() <= cap, "frame {f}: z {} exceeds cap {cap}", t[2]);
+            assert!(
+                (t[1] - left_oy as f32).abs() <= cap,
+                "frame {f}: y offset {} exceeds cap {cap}",
+                t[1] - left_oy as f32
+            );
+        }
+
+        // Left and right differ at some frame (independent motion).
+        let differ = (0..frames).any(|f| {
+            let (l, _) = arm_base_pose(HandSide::Left, f, frames, gap, left_oy);
+            let (r, _) = arm_base_pose(HandSide::Right, f, frames, gap, right_oy);
+            // Compare the wobble component (strip the static y offset) so the always-
+            // different offset_y doesn't trivially satisfy the check.
+            (l[0] - r[0]).abs() > 1e-4
+                || ((l[1] - left_oy as f32) - (r[1] - right_oy as f32)).abs() > 1e-4
+                || (l[2] - r[2]).abs() > 1e-4
+        });
+        assert!(
+            differ,
+            "left and right arms never differ — motion not independent"
+        );
+
+        // Smooth: consecutive-frame translation delta stays small (no jumps).
+        // Derive the bound from the trajectory's own slope: each axis offset is
+        // `amp * wobble`, and `wobble` is an average of sines whose steepest
+        // per-frame step is bounded by `TAU * max_freq / frames` (the fastest
+        // term's slope). We take `max_freq` (a strict upper bound on the actual
+        // averaged slope) times a 1.5x headroom so the smooth fast motion passes
+        // with margin, while a real teleport (delta on the order of `amp`, up to
+        // `2*amp` across the cap) still exceeds it. Uses the same `frames` the
+        // poses are sampled at, so raising the frame count tightens the bound.
+        let max_freq = ARM_FREQS.iter().cloned().fold(0.0_f64, f64::max);
+        let bound = (amp as f64 * std::f64::consts::TAU * max_freq / frames as f64 * 1.5) as f32;
+        for f in 1..frames {
+            let (a, _) = arm_base_pose(HandSide::Left, f - 1, frames, gap, left_oy);
+            let (b, _) = arm_base_pose(HandSide::Left, f, frames, gap, left_oy);
+            for axis in 0..3 {
+                assert!(
+                    (a[axis] - b[axis]).abs() < bound,
+                    "frame {f} axis {axis}: delta {} not smooth (bound {bound})",
+                    (a[axis] - b[axis]).abs()
+                );
+            }
+        }
     }
 
     #[test]

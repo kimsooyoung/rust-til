@@ -71,11 +71,11 @@ run_ex05 gap="0.3":
 # ex06 — dual-hand tactile glove: two 2D heatmaps + two 3D tactile clouds (spawns the viewer)
 # Spawns BOTH ProHand hands (left + right), `gap` meters apart, each with a 2D
 # heatmap and a 3D Points3D tactile cloud. URDF paths use the clap defaults.
-run_ex06 frames="120" gap="0.3":
+run_ex06 frames="600" gap="0.3":
     @cargo run --release --bin ex06 -- --frames "{{frames}}" --gap "{{gap}}"
 
 # run_ex06_save — same as run_ex06 but writes an .rrd instead of spawning a viewer
-run_ex06_save path="recording_ex06.rrd" frames="120":
+run_ex06_save path="recording_ex06.rrd" frames="600":
     @cargo run --release --bin ex06 -- --frames "{{frames}}" --output "{{path}}"
 
 # replay_ex06 — open the .rrd produced by run_ex06_save in the rerun viewer
