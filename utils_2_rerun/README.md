@@ -33,7 +33,7 @@ just run_ex03   # animated end-effector trajectory (spawns the viewer)
 just run_ex04   # robot debug session -> recording.rrd (saves, no viewer spawn)
 just replay_ex04     # open recording.rrd in the rerun viewer
 just run_ex05   # URDF import + egui joint sliders (spawns the viewer)
-just run_ex06   # tactile glove 2D heatmap + 3D Points3D on URDF (spawns viewer)
+just run_ex06   # dual-hand tactile glove: two 2D heatmaps + two 3D clouds (spawns viewer)
 just run_ex06_save   # ex06 -> recording_ex06.rrd (no spawn)
 just replay_ex06     # open recording_ex06.rrd in the rerun viewer
 just run_ex01_06     # build every bin, then echo how to run each example
@@ -54,14 +54,22 @@ just run_ex05
 just run_ex05 ../third-party/pro-models/assets/urdf/gen_1_A_R/ASY_ProHand_1AR_SIM_optimized.urdf
 ```
 
+`run_ex06`, like ex05, spawns BOTH ProHand hands (left + right) by default and
+takes a `gap` (meters between the hands on the Y axis) plus `frames`:
+
+```sh
+just run_ex06
+just run_ex06 frames="240" gap="0.4"
+```
+
 Or directly with cargo:
 
 ```sh
 cargo run --release --bin ex01
 cargo run --release --bin ex04 -- recording.rrd
 cargo run --release --bin ex05 -- path/to/robot.urdf
-cargo run --release --bin ex06 -- --frames 120
-cargo run --release --bin ex06 -- --frames 120 --output recording_ex06.rrd
+cargo run --release --bin ex06 -- --frames 120 --gap 0.3
+cargo run --release --bin ex06 -- --left L.urdf --right R.urdf --output recording_ex06.rrd
 ```
 
 For ex01-ex03 a viewer window opens showing the logged data; the example then
@@ -72,8 +80,10 @@ ex05 spawns the viewer like ex01-ex03, but stays open as long as its egui slider
 window is running: it imports a URDF once, then re-logs joint transforms live as
 you drag the sliders (close the slider window to quit). ex06 spawns the viewer
 (or saves an `.rrd` with `--output` / `just run_ex06_save`) and plays back dummy
-tactile data on the `frame` timeline: a 2D heatmap over the bundled glove photo
-plus 3D pressure points on the imported ProHand URDF, both visible at once.
+tactile data on the `frame` timeline for BOTH hands at once: per hand a 2D heatmap
+over the glove photo (the right hand reuses a horizontally mirrored copy of the
+bundled left photo) plus 3D pressure points on its imported ProHand URDF — two
+hands, two heatmaps, two point clouds, all visible together.
 
 ## Examples
 
@@ -84,4 +94,4 @@ plus 3D pressure points on the imported ProHand URDF, both visible at once.
 | ex03    | `src/bin/ex03.rs` | An animated end-effector tracing a circle: per-frame `Points3D` for the current tip plus a growing `LineStrips3D` trail showing the full swept path. |
 | ex04    | `src/bin/ex04.rs` | A larger robot debug session that **saves** to an `.rrd` instead of spawning: a static scene (`log_static`) of a coordinate frame, RGB markers, and a kinematic chain, plus per-frame `Scalars`, end-effector `Points3D`/`LineStrips3D`, and an animated `camera/rgb` `Image`. Replay with `just replay_ex04`. |
 | ex05    | `src/bin/ex05.rs` | Interactive, shaded URDF: `rec.log_file_from_contents` imports a robot's meshes + default transforms (to `tf_static`) once via rerun's built-in URDF importer, while `UrdfTree::from_file_path` + `compute_joint_transform` drive each actuated (`Revolute`/`Prismatic`) joint from an `eframe`/egui slider, re-logging `Transform3D`s to the `transforms` entity live. To match rerun's `animated_urdf` look, ProHand meshes (OBJ with no normals) get smooth vertex normals cached under `.cache/ex05_normals/` (meshes keep rerun's default white albedo, with all shading coming from those normals), and a `Spatial3DView` blueprint hides the duplicate `collision_geometries`. Defaults to the bundled ProHand left hand. |
-| ex06    | `src/bin/ex06.rs` | Tactile glove demo: static ProHand URDF + bundled glove photo (`assets/glove/hand_front_left.png`) and taxel mapping YAML; dummy playback on the `frame` timeline drives **the same** `pressures[100]` flat buffer into a 2D Gaussian heatmap composite (`tactile/2d/display`) and world-space FK `Points3D` dots (`tactile/3d/points`, prohand-studio `SEGMENTS` layout), plus `tactile/max_pressure` scalars. Spawn with `just run_ex06` or save/replay with `just run_ex06_save` + `just replay_ex06`. |
+| ex06    | `src/bin/ex06.rs` | **Dual-hand** tactile glove demo: imports BOTH static ProHand URDFs (left + right, `--gap` apart on Y) into one viewer using ex05's per-hand transform-entity bridge, then overlays tactile data on each. Per hand, dummy playback on the `frame` timeline drives a `pressures[100]` flat buffer into a 2D Gaussian heatmap composite (`tactile/2d/{left,right}/display`) over the glove photo — the right hand reuses a horizontally-mirrored copy of `assets/glove/hand_front_left.png`, matching the YAML's mirrored `right_hand` coords — and world-space FK `Points3D` dots (`tactile/3d/{left,right}/points`, prohand-studio `SEGMENTS` layout; the right layout is a left→right sagittal mirror since the upstream right table isn't bundled), plus `tactile/max_pressure/{left,right}` scalars. Spawn with `just run_ex06` or save/replay with `just run_ex06_save` + `just replay_ex06`. |

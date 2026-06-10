@@ -68,9 +68,11 @@ replay_ex04 path="recording.rrd":
 run_ex05 gap="0.3":
     @cargo run --release --bin ex05 -- --gap "{{gap}}"
 
-# ex06 — tactile glove 2D heatmap + 3D Points3D on a URDF (spawns the viewer)
-run_ex06 frames="120" urdf="../third-party/pro-models/assets/urdf/gen_1_A_L/ASY_ProHand_1AL_SIM_optimized.urdf":
-    @cargo run --release --bin ex06 -- --frames "{{frames}}" --urdf "{{urdf}}"
+# ex06 — dual-hand tactile glove: two 2D heatmaps + two 3D tactile clouds (spawns the viewer)
+# Spawns BOTH ProHand hands (left + right), `gap` meters apart, each with a 2D
+# heatmap and a 3D Points3D tactile cloud. URDF paths use the clap defaults.
+run_ex06 frames="120" gap="0.3":
+    @cargo run --release --bin ex06 -- --frames "{{frames}}" --gap "{{gap}}"
 
 # run_ex06_save — same as run_ex06 but writes an .rrd instead of spawning a viewer
 run_ex06_save path="recording_ex06.rrd" frames="120":
@@ -90,5 +92,5 @@ run_ex01_06:
     @echo "  just run_ex04   # Robot debug session -> recording.rrd (no spawn)"
     @echo "  just replay_ex04  # open recording.rrd in the rerun viewer"
     @echo "  just run_ex05   # dual-hand URDF import + egui joint sliders (spawns viewer)"
-    @echo "  just run_ex06   # tactile glove heatmap + 3D Points3D on URDF (spawns viewer)"
+    @echo "  just run_ex06   # dual-hand tactile glove heatmap + 3D Points3D (spawns viewer)"
     @echo "  just run_ex06_save  # ex06 -> recording_ex06.rrd (no spawn)"

@@ -1,81 +1,108 @@
-//! ex06 — Tactile glove demo: 2D heatmap + 3D Points3D on a ProHand URDF
+//! ex06 — Dual-hand tactile glove demo: 2D heatmaps + 3D Points3D on TWO ProHand URDFs
 //!
-//! Where ex05 imported a URDF and drove its joints, this one keeps the URDF
-//! *static* and instead overlays synthetic **tactile** data on top of it from
-//! two complementary angles at once, so you can correlate a flat sensor sheet
-//! with the 3D hand it lives on:
+//! Where ex05 imported the left + right ProHand and drove their joints, this one
+//! keeps BOTH hands *static* and overlays synthetic **tactile** data on each from
+//! two complementary angles at once, so you can correlate each flat sensor sheet
+//! with the 3D hand it lives on. It is the dual-hand evolution of the old
+//! single-hand ex06: left + right side by side in one viewer, each with its own
+//! URDF import, its own 2D heatmap, and its own 3D tactile cloud, all driven by
+//! independent dummy playback.
 //!
-//!   * **2D taxel heatmap** drawn over the real glove photo
-//!     (`assets/glove/hand_front_left.png`). Each taxel's pixel position comes
-//!     from `assets/glove/taxel_mapping_v0.yaml` (`left_hand`); we flatten the
-//!     left-hand buffer into prohand-studio's `flattenTactileData` order
-//!     (segments concatenated as t_DIP, t_MCP, t_PIP, i_DIP, …, lower_palm, and
-//!     within each segment in YAML insertion order) — NOT ascending USB-index
-//!     order — so flat index `i` refers to the *same physical taxel* here, in
-//!     the `pressures[i]` array, and in the 3D `dataOffset` layout below. We
-//!     then splat a small Gaussian dot per taxel, tinted by its pressure. Each frame the photo and the
-//!     heatmap are composited into one opaque RGB image logged at
-//!     `tactile/2d/display` (heat color alpha-blended over the photo, bare photo
-//!     where there is no contact). The bare photo is also kept once at
-//!     `tactile/2d/background` for reference; the 2D view shows the composite.
-//!   * **3D tactile points** (`tactile/3d/points`) placed on the imported
-//!     ProHand URDF with prohand-studio-style forward kinematics: one
-//!     `Points3D` dot per taxel (100 total), at the *world-space* surface
-//!     location of its sensor pad. The placement ports prohand-studio's
-//!     `TactileOverlay` `SEGMENTS` table — per-segment local surface offsets plus
-//!     a per-axis taxel grid spread — and anchors each segment to a URDF frame
-//!     computed by FK at zero joint angles (a static hand): finger segments
-//!     anchor to their joint's child link (`L_i1_MCP`, `L_t2_MCP`, …), palm rows
-//!     to the `L_palm1` link. The 100 world positions are precomputed once at
-//!     startup, indexed by the flat `dataOffset` taxel order. Each frame the same
-//!     dummy `pressures[100]` array that drives the 2D heatmap recolors and
-//!     resizes the dots (`heat_color()` + radius `0.002 + p * 0.006`); taxels
-//!     below a small contact threshold are dimmed so real contacts stand out. The
-//!     dots are associated with the robot's root link frame via a
-//!     `CoordinateFrame`, so they share the URDF's view target and land on the
-//!     hand surface in the 3D view.
+//! For EACH hand we render:
 //!
-//! Playback is a dummy 120-frame loop: two pressure hotspots wander across the
-//! hand by lerping between the taxel *centroids* of each segment (thumb → fingers
-//! → palm rows), so they always sweep over real sensor positions; a slow palm
-//! pulse rides underneath. Every frame is pinned to the "frame" timeline via
-//! `set_time_sequence` so you can scrub it in the viewer. Per frame we log the
-//! composited 2D `Image`, the 3D `Points3D`, and a `tactile/max_pressure`
-//! `Scalars` time series. When spawning the viewer (no `--output`) we sleep
-//! ~30ms per frame so the motion animates live; when saving an `.rrd` the loop
-//! writes as fast as possible.
+//!   * **2D taxel heatmap** drawn over the glove photo. There is only one real
+//!     photo (`assets/glove/hand_front_left.png`, a left hand); the right-hand
+//!     background is a horizontal MIRROR of it (pixel `(x, y)` ← `(w-1-x, y)`),
+//!     because the YAML's `right_hand` taxel pixel coords are themselves the
+//!     mirror of the left coords about the image center, so the flipped photo
+//!     overlays the right coords pixel-for-pixel after the same [`DOWNSCALE`].
+//!     Each taxel's pixel position comes from
+//!     `assets/glove/taxel_mapping_v0.yaml` (`left_hand` / `right_hand`); we
+//!     flatten that hand's buffer into prohand-studio's `flattenTactileData`
+//!     order (segments concatenated as t_DIP, t_MCP, t_PIP, i_DIP, …, lower_palm,
+//!     and within each segment in YAML insertion order) — NOT ascending USB-index
+//!     order — so flat index `i` refers to the *same physical taxel* in that
+//!     hand's `pressures[i]` array and 3D `dataOffset` layout. We splat a small
+//!     Gaussian dot per taxel, tinted by its pressure, then composite the photo +
+//!     heatmap into one opaque RGB image logged per frame at
+//!     `tactile/2d/<side>/display`. The bare photo is also kept once at
+//!     `tactile/2d/<side>/background`.
+//!   * **3D tactile points** (`tactile/3d/<side>/points`) placed on that hand's
+//!     imported URDF via prohand-studio-style forward kinematics: one `Points3D`
+//!     dot per taxel (100 total), at the world-space surface location of its
+//!     sensor pad. The placement ports prohand-studio's `TactileOverlay`
+//!     `SEGMENTS` table — per-segment local surface offsets plus a per-axis taxel
+//!     grid spread — and anchors each segment to a URDF frame computed by FK at
+//!     zero joint angles (a static hand): finger segments anchor to their joint's
+//!     child link (`L_i1_MCP` / `R_i1_MCP`, …), palm rows to `L_palm1` / `R_palm1`.
+//!     The 100 world positions are precomputed once per hand, indexed by the flat
+//!     `dataOffset` taxel order. Each frame the same dummy `pressures[100]` array
+//!     that drives that hand's 2D heatmap recolors and resizes the dots
+//!     (`heat_color()` + radius `0.002 + p * 0.006`); sub-threshold taxels are
+//!     dimmed so real contacts stand out. The dots are associated with that hand's
+//!     root link frame via a `CoordinateFrame`, so they inherit the hand's bridge
+//!     Y offset and the two clouds separate alongside the two hands.
 //!
-//! The URDF preparation mirrors ex05's `animated_urdf`-style import pipeline so
-//! the hand looks the same in both examples:
+//! **The right-hand 3D layout is a per-segment left→right MIRROR**, ported from
+//! prohand-studio's `TactileOverlay.tsx` (`rightMirrorXYZ` / `rightMirrorZ`). The
+//! right hand reuses the LEFT [`SEGMENTS`] geometry; after the per-taxel grid
+//! spread is folded into the local surface offset, the mirror is applied per
+//! segment: the right PALM is fully point-inverted (X, Y, and Z all negated,
+//! because the right palm link is rotated relative to the left), the right THUMB
+//! MCP has only its Z negated, and every other right segment is left unmirrored.
+//! Anchors switch to the `R_*` joints / `R_palm1`.
+//!
+//! Playback is two INDEPENDENT dummy loops (one per hand) over that hand's own
+//! taxel positions/centroids: two pressure hotspots wander across the hand by
+//! lerping between segment centroids (thumb → fingers → palm rows), so they always
+//! sweep over real sensor positions; a slow palm pulse rides underneath. Every
+//! frame is pinned to the "frame" timeline via `set_time_sequence`. Per frame and
+//! per hand we log the composited 2D `Image`, the 3D `Points3D`, and a
+//! `tactile/max_pressure/<side>` `Scalars` time series. When spawning the viewer
+//! (no `--output`) we sleep ~30ms per frame so the motion animates live; when
+//! saving an `.rrd` the loop writes as fast as possible.
+//!
+//! **The dual-hand transform fix (ported from ex05):** rerun's URDF importer logs
+//! each robot's joint-default transforms to a single hard-coded `tf_static`
+//! entity, and a static transform chunk REPLACES — does not merge with — the prior
+//! chunk on that entity. With TWO `log_file_from_contents` calls, the second
+//! hand's `tf_static` chunk wipes the first hand's, disconnecting the
+//! first-imported hand from the view target (`tf#/`). The fix: give EACH hand its
+//! OWN transform entity (`"left_transforms"` / `"right_transforms"`) carrying its
+//! COMPLETE chain — a bridge `Transform3D` (`parent_frame = "tf#/"`,
+//! `child_frame = <root link frame>`, Y offset baked into the translation) plus
+//! every joint via `compute_joint_transform(joint, 0.0, true)` (this hand is
+//! static, so no sliders and `0.0` everywhere). We log this chain TEMPORALLY (plain
+//! `log`) and RE-LOG it every frame on the "frame" timeline, exactly like ex05.
+//! Temporal is the ALLOWED combination against the importer's static `/tf_static`
+//! (rerun rejects a *second static* definition of the same `L_*` / `R_*` child
+//! frames, so `log_static` here would error), and re-logging each frame keeps the
+//! chain present at every position the playback/scrubbing cursor can land on (a
+//! single plain `log` before the "frame" timeline existed would attach it only at
+//! the default time, so links could not reach `tf#/` during playback). The LEFT
+//! hand is offset to `+gap/2` and the RIGHT to `-gap/2` on Y (in rerun's RUF world,
+//! +Y is to the viewer's left, so the LEFT hand takes the +Y slot, like ex05).
+//!
+//! The URDF preparation mirrors ex05's import pipeline so the hands look the same
+//! in both examples:
 //!
 //!   * **Shared vertex-normal cache:** pro-models OBJ meshes ship without `vn`
 //!     normals, so before import each mesh is rewritten with smooth per-vertex
-//!     normals and the URDF `filename` is pointed at a cached `file://` copy.
-//!     The cache lives in `utils_2_rerun/.cache/ex05_normals/` — the *same*
-//!     directory ex05 uses, so the two examples share cached meshes instead of
-//!     regenerating them.
-//!   * **Default white meshes:** like ex05, no material is injected — the
-//!     meshes keep rerun's default white albedo and their shading comes entirely
-//!     from the vertex normals baked in above, so the hand renders the same in
-//!     both examples.
+//!     normals and the URDF `filename` is pointed at a cached `file://` copy. The
+//!     cache lives in `utils_2_rerun/.cache/ex05_normals/` — the *same* directory
+//!     ex05 uses, so both examples share cached meshes.
+//!   * **Default white meshes:** like ex05, no material is injected — the meshes
+//!     keep rerun's default white albedo and their shading comes entirely from the
+//!     vertex normals baked in above.
 //!
-//! The blueprint also matches ex05's polish:
-//!
-//!   * **Collision filter:** the 3D `Spatial3DView` uses a content filter to hide
-//!     the robot's `{robot_name}/collision_geometries/**` subtree, plus the
-//!     tactile entities that should not appear in 3D — the 2D heatmap subtree
-//!     `/tactile/2d/**` and the `tactile/max_pressure` time series (a `Scalars`
-//!     stream with no 3D transform path). The 3D dots at `tactile/3d/points` are
-//!     deliberately *kept* visible: they carry a `CoordinateFrame` tying them to
-//!     the robot's root link frame, so they have a transform path to the view's
-//!     target and render on the hand instead of triggering the "No transform
-//!     path …" error the old un-parented `/robot/tactile` dots did.
-//!   * **Dark-gradient background:** the Rust SDK's `Spatial3DView` wrapper has no
-//!     `with_background` (the Python API does), so the blueprint is built and
-//!     logged manually with fixed view UUIDs, letting us log a `Background`
-//!     archetype (`BackgroundKind::GradientDark`) to the 3D view's blueprint path.
-//!     Only the 3D view gets the gradient; the 2D heatmap and plot views keep
-//!     their defaults.
+//! The blueprint lays out, in a grid: ONE shared 3D `Spatial3DView`
+//! ("ProHand + Tactile (3D)", GradientDark background) showing both hands and both
+//! 3D clouds while hiding both robots' `collision_geometries`, all of
+//! `/tactile/2d/**`, and `/tactile/max_pressure/**`; TWO 2D `Spatial2DView`s (one
+//! per hand's heatmap); and ONE `TimeSeries` view for both max-pressure scalars.
+//! The 3D view's background is logged by hand (the SDK's `Spatial3DView` wrapper
+//! has no `with_background`), so the blueprint is built and shipped manually with
+//! fixed view UUIDs.
 //!
 //! Run with `just run_ex06` to spawn the viewer (needs the rerun CLI:
 //! `just install-viewer`), or `just run_ex06_save` / `--output recording_ex06.rrd`
@@ -97,21 +124,36 @@ use re_sdk_types::blueprint::components::{
 };
 use re_sdk_types::components::Name;
 use re_sdk_types::datatypes::Uuid as BlueprintUuid;
-use rerun::archetypes::{Image, Points3D, Scalars};
+use rerun::archetypes::{Image, Points3D, Scalars, Transform3D};
 use rerun::components::Color;
 use rerun::external::re_importer::UrdfTree;
 use rerun::external::re_log_types::{self, BlueprintActivationCommand, LogMsg};
 use rerun::{RecordingStream, RecordingStreamBuilder, RecordingStreamResult};
 use serde::Deserialize;
 
-/// Default URDF shipped via the `pro-models` submodule (ProHand, left hand) —
+/// Default left-hand URDF shipped via the `pro-models` submodule (ProHand, left) —
 /// the same default ex05 uses. Relative to the crate root.
-const DEFAULT_URDF_PATH: &str =
+const DEFAULT_LEFT_URDF_PATH: &str =
     "../third-party/pro-models/assets/urdf/gen_1_A_L/ASY_ProHand_1AL_SIM_optimized.urdf";
 
-/// Glove background photo and taxel mapping, relative to the crate root.
+/// Default right-hand URDF shipped via the `pro-models` submodule (ProHand, right) —
+/// the same default ex05 uses. Relative to the crate root.
+const DEFAULT_RIGHT_URDF_PATH: &str =
+    "../third-party/pro-models/assets/urdf/gen_1_A_R/ASY_ProHand_1AR_SIM_optimized.urdf";
+
+/// Default gap (meters) between the two hands' root links along the Y axis.
+const DEFAULT_GAP_M: f64 = 0.3;
+
+/// Glove background photo (left hand only — the right uses a horizontal mirror of
+/// it) and taxel mapping, relative to the crate root.
 const BACKGROUND_REL: &str = "assets/glove/hand_front_left.png";
 const TAXEL_MAPPING_REL: &str = "assets/glove/taxel_mapping_v0.yaml";
+
+/// The view's target frame: the implicit coordinate frame of the root entity path
+/// (`tf#/`). Each hand's bridge edge parents its root-link frame to this so both
+/// hands reach the target the viewer falls back to once two disconnected robot
+/// trees exist (see the module doc / ex05).
+const VIEW_TARGET_FRAME: &str = "tf#/";
 
 /// Integer factor to shrink the 1200x1200 photo (and matching heatmap) by, so a
 /// 120-frame stream stays a reasonable size. Background and heatmap share these
@@ -157,10 +199,39 @@ const HOTSPOT_SIGMA_FRAC: f32 = 0.06;
 /// Fraction of image width used as the slow palm-pulse hotspot's Gaussian sigma.
 const PALM_PULSE_SIGMA_FRAC: f32 = 0.20;
 
-/// Total number of left-hand taxels (sum of every [`SEGMENTS`] entry's `count`).
+/// Total number of taxels per hand (sum of every [`SEGMENTS`] entry's `count`).
 /// Must match both the prohand-studio flat buffer length and the taxel count
-/// loaded from the glove YAML.
+/// loaded from the glove YAML for each hand.
 const TAXEL_COUNT: usize = 100;
+
+/// Which physical hand we are building. Selects the YAML map (`left_hand` /
+/// `right_hand`), the URDF joint table ([`LEFT_JOINTS`] / [`RIGHT_JOINTS`]), the
+/// palm link ([`LEFT_PALM_LINK`] / [`RIGHT_PALM_LINK`]), and — for the right hand —
+/// the per-segment left→right mirror applied to the [`SEGMENTS`] surface offsets
+/// (see [`segment_local_offset`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum HandSide {
+    Left,
+    Right,
+}
+
+impl HandSide {
+    /// Lowercase entity-path / file token (`"left"` / `"right"`).
+    fn token(self) -> &'static str {
+        match self {
+            HandSide::Left => "left",
+            HandSide::Right => "right",
+        }
+    }
+
+    /// Human-facing label for view titles and the slider/summary text.
+    fn label(self) -> &'static str {
+        match self {
+            HandSide::Left => "Left",
+            HandSide::Right => "Right",
+        }
+    }
+}
 
 /// Flat taxel buffer layout: `(segment YAML key, capacity)` in the exact order
 /// prohand-studio's `flattenTactileData` concatenates segments
@@ -171,6 +242,7 @@ const TAXEL_COUNT: usize = 100;
 /// pads any short segment to its capacity so this alignment holds even if the
 /// YAML omits some taxels. The `flat_taxel_order_matches_segment_data_offsets`
 /// test cross-checks these capacities against the `SEGMENTS` `data_offset`s.
+/// Identical for both hands (the YAML uses the same segment keys/counts).
 const FLAT_SEGMENTS: &[(&str, usize)] = &[
     ("t_DIP", 6),
     ("t_MCP", 10),
@@ -194,7 +266,13 @@ const FLAT_SEGMENTS: &[(&str, usize)] = &[
 
 /// URDF link the palm taxel rows anchor to (left hand). Matches prohand-studio's
 /// `${prefix}_palm1` anchor for `finger == -1` segments.
-const PALM_LINK: &str = "L_palm1";
+const LEFT_PALM_LINK: &str = "L_palm1";
+
+/// URDF link the palm taxel rows anchor to (right hand). The right URDF mirrors
+/// the left link names `L_` → `R_`. Because this link is rotated relative to its
+/// left counterpart, right palm taxel offsets are fully point-inverted at FK time
+/// (see [`segment_local_offset`]).
+const RIGHT_PALM_LINK: &str = "R_palm1";
 
 /// Left-hand URDF joint names, indexed `[finger][joint]` where finger is
 /// 0=thumb 1=index 2=middle 3=ring 4=pinky and joint is 0=Abd 1=MCP 2=PIP 3=DIP.
@@ -206,6 +284,17 @@ const LEFT_JOINTS: [[&str; 4]; 5] = [
     ["L_m0_CMC_abd", "L_m1_MCP", "L_m2_PIP", "L_m3_DIP"],
     ["L_r0_CMC_abd", "L_r1_MCP", "L_r2_PIP", "L_r3_DIP"],
     ["L_p0_CMC_abd", "L_p1_MCP", "L_p2_PIP", "L_p3_DIP"],
+];
+
+/// Right-hand URDF joint names — the [`LEFT_JOINTS`] table with the `L_` prefix
+/// swapped to `R_` (verified against `gen_1_A_R/…_optimized.urdf`: joints/links
+/// are the left names with `L_` → `R_`).
+const RIGHT_JOINTS: [[&str; 4]; 5] = [
+    ["R_t0_TM_abd", "R_t1_TM", "R_t2_MCP", "R_t3_DIP"],
+    ["R_i0_CMC_abd", "R_i1_MCP", "R_i2_PIP", "R_i3_DIP"],
+    ["R_m0_CMC_abd", "R_m1_MCP", "R_m2_PIP", "R_m3_DIP"],
+    ["R_r0_CMC_abd", "R_r1_MCP", "R_r2_PIP", "R_r3_DIP"],
+    ["R_p0_CMC_abd", "R_p1_MCP", "R_p2_PIP", "R_p3_DIP"],
 ];
 
 /// Base radius (meters) of every 3D taxel dot, before pressure scaling.
@@ -224,12 +313,14 @@ const THREE_D_DIM_FACTOR: f32 = 0.35;
 /// table (`components/viewer3d/TactileOverlay.tsx`). A segment is a rectangular
 /// grid of taxels anchored to one URDF frame, with a local surface offset and a
 /// per-axis grid spread. The `dataOffset` decouples display order from the flat
-/// hardware buffer order, exactly as in prohand-studio.
+/// hardware buffer order, exactly as in prohand-studio. This is the LEFT-hand
+/// table; the right hand reuses it with a per-segment mirror (see [`HandSide`] /
+/// [`segment_local_offset`]).
 struct SegmentDef {
-    /// Finger index for [`LEFT_JOINTS`]: 0=thumb 1=index 2=middle 3=ring
-    /// 4=pinky, or `-1` for the palm (anchored to [`PALM_LINK`]).
+    /// Finger index into the joint table: 0=thumb 1=index 2=middle 3=ring
+    /// 4=pinky, or `-1` for the palm (anchored to the hand's palm link).
     finger: i32,
-    /// Joint index into [`LEFT_JOINTS`] (1=MCP 2=PIP 3=DIP). Ignored for the
+    /// Joint index into the joint table (1=MCP 2=PIP 3=DIP). Ignored for the
     /// palm, whose rows all share the palm link anchor.
     joint: usize,
     /// Number of taxels in this segment.
@@ -237,7 +328,9 @@ struct SegmentDef {
     /// Start index of this segment in the flat 100-taxel buffer.
     data_offset: usize,
     /// Surface offset from the anchor frame center, in the anchor's LOCAL frame
-    /// (meters). URDF-native axes — FK carries it to world space.
+    /// (meters). URDF-native axes — FK carries it to world space. For the right
+    /// hand this offset is mirrored per segment (palm: full X/Y/Z inversion; thumb
+    /// MCP: Z negation; others: unchanged) — see [`segment_local_offset`].
     offset: [f32; 3],
     /// Two-letter plane code (`"ZY"`, `"YX"`, …): first letter = grid columns
     /// axis, second = grid rows axis; the third axis is the surface normal.
@@ -464,15 +557,23 @@ const SEGMENTS: &[SegmentDef] = &[
 
 #[derive(Parser, Debug)]
 #[command(name = "ex06")]
-#[command(about = "Tactile glove demo: 2D heatmap + 3D Points3D on a ProHand URDF")]
+#[command(about = "Dual-hand tactile glove demo: 2D heatmaps + 3D Points3D on two ProHand URDFs")]
 struct Cli {
     /// Number of dummy playback frames on the "frame" timeline.
     #[arg(long, default_value_t = 120)]
     frames: i64,
 
-    /// Path to the `.urdf` to import (defaults to the bundled ProHand left hand).
-    #[arg(long, default_value = DEFAULT_URDF_PATH)]
-    urdf: PathBuf,
+    /// Path to the LEFT hand `.urdf` (defaults to the bundled ProHand left hand).
+    #[arg(long, default_value = DEFAULT_LEFT_URDF_PATH)]
+    left: PathBuf,
+
+    /// Path to the RIGHT hand `.urdf` (defaults to the bundled ProHand right hand).
+    #[arg(long, default_value = DEFAULT_RIGHT_URDF_PATH)]
+    right: PathBuf,
+
+    /// Distance in meters between the two hands' root links along the Y axis.
+    #[arg(long, default_value_t = DEFAULT_GAP_M)]
+    gap: f64,
 
     /// If set, save a self-contained `.rrd` to this path (like ex04) instead of
     /// spawning the viewer.
@@ -501,8 +602,8 @@ struct Hotspot {
     amp: f32,
 }
 
-/// `left_hand` mapping from the taxel YAML: segment name -> (USB index -> [x, y]).
-/// `glove_version` and `right_hand` are ignored by serde (unknown fields).
+/// The taxel YAML: `left_hand` / `right_hand` maps of segment name ->
+/// (USB index -> [x, y]). `glove_version` and any unknown fields are ignored.
 ///
 /// Both levels use [`IndexMap`] so the YAML's *insertion* order is preserved:
 /// prohand-studio's `flattenTactileData` concatenates each segment's taxels in
@@ -511,36 +612,106 @@ struct Hotspot {
 #[derive(Debug, Deserialize)]
 struct GloveMapping {
     left_hand: IndexMap<String, IndexMap<u32, [f64; 2]>>,
+    right_hand: IndexMap<String, IndexMap<u32, [f64; 2]>>,
+}
+
+impl GloveMapping {
+    /// The per-segment taxel map for one hand side.
+    fn side(&self, side: HandSide) -> &IndexMap<String, IndexMap<u32, [f64; 2]>> {
+        match side {
+            HandSide::Left => &self.left_hand,
+            HandSide::Right => &self.right_hand,
+        }
+    }
+}
+
+/// Everything needed to drive one hand's tactile demo: its URDF, flattened taxel
+/// buffer, background image, precomputed world-space 3D taxel positions, hotspot
+/// playback path, and 2D/3D entity-path prefixes. A `Vec<TactileHand>` of length
+/// two drives the whole demo (mirroring ex05's `Vec<Hand>`).
+struct TactileHand {
+    /// Which physical hand this is.
+    side: HandSide,
+    /// `<robot name="...">` from the URDF (e.g. `ASY_ProHand_1AL_SIM`).
+    robot_name: String,
+    /// Resolved, absolute URDF path (used for the import + FK parse).
+    urdf_path: PathBuf,
+    /// Import-ready URDF bytes (mesh paths patched, normals cached).
+    prepared_xml: String,
+    /// Root-link frame name (`urdf.root().name`, e.g. `L_forearmbaselink1`).
+    /// Used as the `child_frame` of the bridge edge to the view target and as the
+    /// `CoordinateFrame` the 3D dots are anchored to.
+    root_frame: String,
+    /// This hand's OWN transform entity (`"left_transforms"` / `"right_transforms"`),
+    /// distinct from the other hand's, carrying its COMPLETE transform chain (see
+    /// the module doc / [`log_hand_transform_chain`]).
+    transform_entity: String,
+    /// Y translation (meters) for this hand's root-link bridge edge to the view
+    /// target. Left = +gap/2, right = -gap/2.
+    offset_y: f64,
+    /// Parsed URDF tree, owned for FK + `compute_joint_transform`.
+    urdf: UrdfTree,
+    /// Flattened taxel buffer in `flattenTactileData` order (length [`TAXEL_COUNT`]).
+    taxels: Vec<Taxel>,
+    /// Background photo RGBA bytes and its downscaled dimensions. For the right
+    /// hand this is the horizontal MIRROR of the left photo.
+    background_rgba: Vec<u8>,
+    bg_width: usize,
+    bg_height: usize,
+    /// Precomputed world-space position of each taxel (flat `dataOffset` order).
+    taxel_positions: Vec<[f32; 3]>,
+    /// Ordered polyline of segment centroids the hotspots travel along.
+    tour_path: Vec<(f32, f32)>,
+    /// Palm centroid for the slow palm pulse (`None` if no palm taxels).
+    palm_centroid: Option<(f32, f32)>,
+    /// 2D display / background entity paths and the 3D points entity path.
+    display_entity: String,
+    background_entity: String,
+    points_entity: String,
+    max_pressure_entity: String,
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
 
-    // --- URDF: resolve, prepare (mesh paths + smooth normals) like ex05 ---
-    let urdf_path = resolve_urdf_path(manifest, &cli.urdf)?;
-    let urdf_dir = urdf_path
-        .parent()
-        .map(Path::to_path_buf)
-        .with_context(|| format!("URDF '{}' has no parent directory", urdf_path.display()))?;
     // Share ex05's normal cache so both examples reuse the same generated meshes.
     let cache_dir = manifest.join(".cache/ex05_normals");
     std::fs::create_dir_all(&cache_dir)
         .with_context(|| format!("creating normal cache dir '{}'", cache_dir.display()))?;
-    let urdf_xml = std::fs::read_to_string(&urdf_path)
-        .with_context(|| format!("reading URDF '{}'", urdf_path.display()))?;
-    let robot_name = extract_robot_name(&urdf_xml).unwrap_or_else(|| "robot".to_owned());
-    let prepared = prepare_urdf(&urdf_xml, &urdf_dir, &cache_dir)
-        .with_context(|| format!("preparing URDF '{}' for import", urdf_path.display()))?;
 
-    // --- Tactile mapping + background photo ---
-    let taxels = load_taxels(&manifest.join(TAXEL_MAPPING_REL))?;
-    let (bg_rgba, width, height) = load_background(&manifest.join(BACKGROUND_REL))?;
-    // Centroid-driven hotspot path: the wandering touches lerp between segment
-    // centroids, so they always sweep over real taxel positions on the hand.
-    let centroids = segment_centroids(&taxels);
-    let tour_path = hotspot_tour_path(&centroids);
-    let palm = palm_centroid(&centroids);
+    // --- Tactile mapping + background photo (left photo loaded once, mirrored
+    // for the right hand) ---
+    let mapping = load_mapping(&manifest.join(TAXEL_MAPPING_REL))?;
+    let (left_bg, width, height) = load_background(&manifest.join(BACKGROUND_REL))?;
+    let right_bg = mirror_rgba_horizontal(&left_bg, width, height);
+
+    // --- Build both hands (left first, right second) ---
+    let half_gap = cli.gap / 2.0;
+    let hands = vec![
+        build_hand(
+            HandSide::Left,
+            &cli.left,
+            manifest,
+            &cache_dir,
+            &mapping,
+            left_bg,
+            width,
+            height,
+            half_gap,
+        )?,
+        build_hand(
+            HandSide::Right,
+            &cli.right,
+            manifest,
+            &cache_dir,
+            &mapping,
+            right_bg,
+            width,
+            height,
+            -half_gap,
+        )?,
+    ];
 
     // --- Recording stream: save to .rrd or spawn the viewer ---
     let builder = RecordingStreamBuilder::new("prohand_tactile");
@@ -556,76 +727,122 @@ fn main() -> Result<()> {
 
     // Build + send the blueprint manually (the SDK's `Spatial3DView` wrapper has
     // no `with_background`, so we log a GradientDark `Background` ourselves).
-    send_prohand_blueprint(&rec, &robot_name)
+    send_prohand_blueprint(&rec, &hands)
         .context("sending the ex06 blueprint (layout + GradientDark background)")?;
 
-    // --- Static scene: URDF geometry + the glove photo, logged once ---
-    rec.log_file_from_contents(&urdf_path, prepared.into_bytes().into(), None, true)
-        .with_context(|| format!("importing URDF '{}'", urdf_path.display()))?;
-    // Static reference copy of the bare photo (handy to toggle in the viewer);
-    // the 2D view itself shows the per-frame composite at `tactile/2d/display`.
-    rec.log_static(
-        "tactile/2d/background",
-        &Image::from_rgba32(bg_rgba.clone(), [width as u32, height as u32]),
-    )?;
+    // --- Static scene (per hand, logged once) ---
+    for hand in &hands {
+        // Geometry via the URDF importer.
+        rec.log_file_from_contents(
+            &hand.urdf_path,
+            hand.prepared_xml.clone().into_bytes().into(),
+            None,
+            true,
+        )
+        .with_context(|| format!("importing URDF '{}'", hand.urdf_path.display()))?;
 
-    // --- 3D taxel layout: FK at zero joint angles (static hand) ---
-    // Parse the URDF for joint metadata (geometry was already imported above),
-    // then precompute one world-space position per taxel via prohand-studio's
-    // SEGMENTS + FK. The dots are logged once with a CoordinateFrame tying them
-    // to the robot's root link frame, so they share the URDF view target.
-    let urdf = UrdfTree::from_file_path(&urdf_path, None)
-        .with_context(|| format!("parsing URDF '{}' for FK", urdf_path.display()))?;
-    let root_frame = urdf.root().name.clone();
-    let taxel_positions = compute_world_taxel_positions(&urdf, taxels.len())
-        .context("precomputing world-space taxel positions via FK")?;
-    rec.log_static(
-        "tactile/3d/points",
-        &CoordinateFrame::new(root_frame.as_str()),
-    )
-    .context("anchoring tactile/3d/points to the robot root frame")?;
+        // NOTE: each hand's transform chain (the dual-hand fix) is NOT logged here.
+        // It is re-logged TEMPORALLY every frame inside the playback loop below, so
+        // it lands on the custom "frame" timeline at every position and coexists
+        // with the importer's static `/tf_static` (see [`log_hand_transform_chain`]).
 
-    // --- Per-frame dummy playback ---
+        // Static reference copy of the bare photo (handy to toggle in the viewer);
+        // the 2D view itself shows the per-frame composite at `…/display`.
+        rec.log_static(
+            hand.background_entity.as_str(),
+            &Image::from_rgba32(
+                hand.background_rgba.clone(),
+                [hand.bg_width as u32, hand.bg_height as u32],
+            ),
+        )?;
+
+        // Anchor this hand's 3D points to its root link frame, so they inherit the
+        // hand's bridge offset and share the URDF view target.
+        rec.log_static(
+            hand.points_entity.as_str(),
+            &CoordinateFrame::new(hand.root_frame.as_str()),
+        )
+        .with_context(|| {
+            format!(
+                "anchoring {} to the {} root frame",
+                hand.points_entity,
+                hand.side.label()
+            )
+        })?;
+    }
+
+    // --- Per-frame dummy playback (both hands, independent loops) ---
     let mut intensity = vec![0.0_f32; width * height];
     let mut display = vec![0u8; width * height * 3];
-    let mut pressures = vec![0.0_f32; taxels.len()];
+    let mut pressures: Vec<Vec<f32>> = hands
+        .iter()
+        .map(|h| vec![0.0_f32; h.taxels.len()])
+        .collect();
 
     for frame in 0..cli.frames {
         rec.set_time_sequence("frame", frame);
 
-        let hotspots = frame_hotspots(frame, cli.frames, &tour_path, palm, width as f32);
-        let mut max_pressure = 0.0_f32;
-        for (taxel, slot) in taxels.iter().zip(pressures.iter_mut()) {
-            // Padding placeholders have no physical sensor, so they never read
-            // pressure (keeps unmapped flat slots dark in both views).
-            let p = if taxel.present {
-                pressure_at(taxel.px, taxel.py, &hotspots)
-            } else {
-                0.0
-            };
-            *slot = p;
-            max_pressure = max_pressure.max(p);
+        for (hand, hand_pressures) in hands.iter().zip(pressures.iter_mut()) {
+            // Re-log this hand's COMPLETE transform chain on its OWN entity, every
+            // frame, TEMPORALLY (the dual-hand fix, mirroring ex05). The cursor was
+            // set by `set_time_sequence("frame", frame)` above, so the chain lands
+            // on the "frame" timeline at this frame; re-logging it each frame keeps
+            // it present at every position for scrubbing/playback, and a temporal
+            // chain coexists with the importer's static `/tf_static` (a second
+            // *static* chain would be rejected). The hand is static, so the chain
+            // is identical every frame — see [`log_hand_transform_chain`].
+            log_hand_transform_chain(&rec, hand).with_context(|| {
+                format!("logging transform chain for the {} hand", hand.side.label())
+            })?;
+
+            let hotspots = frame_hotspots(
+                frame,
+                cli.frames,
+                &hand.tour_path,
+                hand.palm_centroid,
+                width as f32,
+            );
+            let mut max_pressure = 0.0_f32;
+            for (taxel, slot) in hand.taxels.iter().zip(hand_pressures.iter_mut()) {
+                // Padding placeholders have no physical sensor, so they never read
+                // pressure (keeps unmapped flat slots dark in both views).
+                let p = if taxel.present {
+                    pressure_at(taxel.px, taxel.py, &hotspots)
+                } else {
+                    0.0
+                };
+                *slot = p;
+                max_pressure = max_pressure.max(p);
+            }
+
+            render_display(
+                &mut display,
+                &mut intensity,
+                &hand.background_rgba,
+                hand.bg_width,
+                hand.bg_height,
+                &hand.taxels,
+                hand_pressures,
+            );
+            rec.log(
+                hand.display_entity.as_str(),
+                &Image::from_rgb24(
+                    display.clone(),
+                    [hand.bg_width as u32, hand.bg_height as u32],
+                ),
+            )?;
+
+            log_tactile_points_3d(
+                &rec,
+                hand.points_entity.as_str(),
+                &hand.taxel_positions,
+                hand_pressures,
+            )?;
+            rec.log(
+                hand.max_pressure_entity.as_str(),
+                &Scalars::new([f64::from(max_pressure)]),
+            )?;
         }
-
-        render_display(
-            &mut display,
-            &mut intensity,
-            &bg_rgba,
-            width,
-            height,
-            &taxels,
-            &pressures,
-        );
-        rec.log(
-            "tactile/2d/display",
-            &Image::from_rgb24(display.clone(), [width as u32, height as u32]),
-        )?;
-
-        log_tactile_points_3d(&rec, &taxel_positions, &pressures)?;
-        rec.log(
-            "tactile/max_pressure",
-            &Scalars::new([f64::from(max_pressure)]),
-        )?;
 
         // When spawning the live viewer, pace the stream (~30ms/frame, like ex03)
         // so the hotspots animate as they are logged. When saving an .rrd, skip
@@ -640,15 +857,15 @@ fn main() -> Result<()> {
     if saving {
         let path = cli.output.expect("output is Some when saving");
         println!(
-            "Wrote {} frames to {}. Replay with `just replay_ex06` (or `rerun {}`).",
+            "Wrote {} frames (both hands) to {}. Replay with `just replay_ex06` (or `rerun {}`).",
             cli.frames,
             path.display(),
             path.display()
         );
     } else {
         println!(
-            "Streamed {} frames to the rerun viewer. Scrub the 'frame' timeline to \
-             watch the hotspots move across the 2D heatmap and the 3D tactile points.",
+            "Streamed {} frames (both hands) to the rerun viewer. Scrub the 'frame' timeline to \
+             watch the hotspots move across each 2D heatmap and the 3D tactile points.",
             cli.frames
         );
         // Keep the process alive a while so the spawned viewer stays connected
@@ -659,26 +876,136 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Parse the `left_hand` taxel map and flatten it into a single [`TAXEL_COUNT`]
-/// buffer in prohand-studio's `flattenTactileData` order: segments concatenated
-/// in [`FLAT_SEGMENTS`] order, and within each segment in YAML *insertion* order
+/// Build one [`TactileHand`]: resolve + prepare the URDF, parse it for FK, flatten
+/// that hand's taxel map, precompute its world-space 3D taxel positions, and
+/// derive its hotspot playback path. Reuses the shared helpers; the per-hand
+/// difference is entirely in `side` (YAML map, joint table, palm link, X mirror).
+#[allow(clippy::too_many_arguments)]
+fn build_hand(
+    side: HandSide,
+    urdf_arg: &Path,
+    manifest: &Path,
+    cache_dir: &Path,
+    mapping: &GloveMapping,
+    background_rgba: Vec<u8>,
+    bg_width: usize,
+    bg_height: usize,
+    offset_y: f64,
+) -> Result<TactileHand> {
+    let urdf_path = resolve_urdf_path(manifest, urdf_arg)?;
+    let urdf_dir = urdf_path
+        .parent()
+        .map(Path::to_path_buf)
+        .with_context(|| format!("URDF '{}' has no parent directory", urdf_path.display()))?;
+    let urdf_xml = std::fs::read_to_string(&urdf_path)
+        .with_context(|| format!("reading URDF '{}'", urdf_path.display()))?;
+    let robot_name =
+        extract_robot_name(&urdf_xml).unwrap_or_else(|| format!("robot_{}", side.token()));
+    let prepared_xml = prepare_urdf(&urdf_xml, &urdf_dir, cache_dir)
+        .with_context(|| format!("preparing URDF '{}' for import", urdf_path.display()))?;
+
+    let urdf = UrdfTree::from_file_path(&urdf_path, None)
+        .with_context(|| format!("parsing URDF '{}' for FK", urdf_path.display()))?;
+    let root_frame = urdf.root().name.clone();
+
+    let taxels = load_taxels(side, mapping)?;
+    let taxel_positions = compute_world_taxel_positions(side, &urdf, taxels.len())
+        .with_context(|| format!("precomputing {} world-space taxel positions", side.label()))?;
+
+    let centroids = segment_centroids(&taxels);
+    let tour_path = hotspot_tour_path(&centroids);
+    let palm_centroid = palm_centroid(&centroids);
+
+    let token = side.token();
+    Ok(TactileHand {
+        side,
+        robot_name,
+        urdf_path,
+        prepared_xml,
+        root_frame,
+        transform_entity: format!("{token}_transforms"),
+        offset_y,
+        urdf,
+        taxels,
+        background_rgba,
+        bg_width,
+        bg_height,
+        taxel_positions,
+        tour_path,
+        palm_centroid,
+        display_entity: format!("tactile/2d/{token}/display"),
+        background_entity: format!("tactile/2d/{token}/background"),
+        points_entity: format!("tactile/3d/{token}/points"),
+        max_pressure_entity: format!("tactile/max_pressure/{token}"),
+    })
+}
+
+/// Log one hand's COMPLETE transform chain to its OWN transform entity: the bridge
+/// `Transform3D` (`parent_frame = "tf#/"`, `child_frame = root_frame`, Y offset
+/// baked in) plus every joint at zero (`compute_joint_transform(joint, 0.0, true)`).
+///
+/// This is the dual-hand fix (see the module doc / ex05): the URDF importer's
+/// hard-coded `tf_static` chunk is REPLACED by the second hand's import, so each
+/// hand must carry its whole chain on a distinct entity. The chain is logged
+/// TEMPORALLY (plain [`RecordingStream::log`]) and RE-LOGGED every frame from the
+/// per-frame playback loop, exactly like ex05's `log_hand_transforms`. Two
+/// reasons make this the correct combination:
+///   1. **Temporal coexists with the importer's static `/tf_static`.** rerun
+///      forbids two *static* definitions of the same child frame on different
+///      entities. After the second import, `/tf_static` already statically defines
+///      every `L_*` / `R_*` frame, so logging this chain *statically* on the
+///      hand's own entity would be a second static definition of those same frames
+///      and rerun rejects it (`"… was already statically associated with
+///      /tf_static, but is now also being statically logged on …"`). A
+///      temporal-vs-static pair for the same child frame is the ALLOWED
+///      combination, so a temporal chain on the hand's own entity never conflicts.
+///   2. **Re-logging every frame keeps the chain present at every `frame`.** The
+///      transform must exist at every position on the custom "frame" playback
+///      timeline. A single plain `log` before the timeline exists would attach the
+///      chain only at the default time, so when the viewer sits on `frame = N` the
+///      link frames could not reach `tf#/` ("No transform path"). Re-logging the
+///      chain after each `set_time_sequence("frame", frame)` pins it to every
+///      frame on the active timeline.
+///
+/// The hand is static, so the re-logged chain is identical every frame — that is
+/// fine and matches ex05's pattern (correctness over micro-efficiency).
+fn log_hand_transform_chain(rec: &RecordingStream, hand: &TactileHand) -> Result<()> {
+    let bridge = Transform3D::update_fields()
+        .with_translation([0.0, hand.offset_y as f32, 0.0])
+        .with_parent_frame(VIEW_TARGET_FRAME)
+        .with_child_frame(hand.root_frame.as_str());
+    rec.log(hand.transform_entity.as_str(), &bridge)
+        .with_context(|| format!("logging bridge for the {} hand", hand.side.label()))?;
+
+    // Every joint at 0.0 (this hand is static — no sliders). This carries the full
+    // kinematic chain (`link_n → … → root_link → tf#/`) on the hand's own entity.
+    for joint in hand.urdf.joints() {
+        let transform = hand
+            .urdf
+            .compute_joint_transform(joint, 0.0, true)
+            .with_context(|| format!("computing transform for joint '{}'", joint.name))?;
+        rec.log(hand.transform_entity.as_str(), &transform)
+            .with_context(|| format!("logging transform for joint '{}'", joint.name))?;
+    }
+    Ok(())
+}
+
+/// Parse one hand's taxel map and flatten it into a single [`TAXEL_COUNT`] buffer
+/// in prohand-studio's `flattenTactileData` order: segments concatenated in
+/// [`FLAT_SEGMENTS`] order, and within each segment in YAML *insertion* order
 /// (preserved by the [`IndexMap`]). Each segment is padded to its capacity with
 /// placeholder slots (`present == false`, no pixel position) so the flat length
-/// is always [`TAXEL_COUNT`] and flat index `i` lines up with the 3D
-/// `dataOffset` table — the same index the `pressures[i]` array and the 3D point
-/// cloud use. Pixel coordinates are pre-divided by [`DOWNSCALE`] to match the
-/// heatmap.
-fn load_taxels(path: &Path) -> Result<Vec<Taxel>> {
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading '{}'", path.display()))?;
-    let mapping: GloveMapping = serde_yaml::from_str(&text)
-        .with_context(|| format!("parsing taxel YAML '{}'", path.display()))?;
+/// is always [`TAXEL_COUNT`] and flat index `i` lines up with the 3D `dataOffset`
+/// table — the same index the `pressures[i]` array and the 3D point cloud use.
+/// Pixel coordinates are pre-divided by [`DOWNSCALE`] to match the heatmap.
+fn load_taxels(side: HandSide, mapping: &GloveMapping) -> Result<Vec<Taxel>> {
+    let hand_map = mapping.side(side);
 
     let scale = DOWNSCALE as f32;
     let mut taxels: Vec<Taxel> = Vec::with_capacity(TAXEL_COUNT);
     for &(segment, capacity) in FLAT_SEGMENTS {
         let mut filled = 0;
-        if let Some(sensors) = mapping.left_hand.get(segment) {
+        if let Some(sensors) = hand_map.get(segment) {
             for (_usb_index, &[x, y]) in sensors.iter().take(capacity) {
                 taxels.push(Taxel {
                     segment: segment.to_owned(),
@@ -708,10 +1035,20 @@ fn load_taxels(path: &Path) -> Result<Vec<Taxel>> {
     );
     let present = taxels.iter().filter(|taxel| taxel.present).count();
     if present == 0 {
-        anyhow::bail!("no left_hand taxels found in '{}'", path.display());
+        anyhow::bail!("no {}_hand taxels found in the glove mapping", side.token());
     }
-    println!("Loaded {present}/{TAXEL_COUNT} left-hand taxels (flattenTactileData flat order).");
+    println!(
+        "Loaded {present}/{TAXEL_COUNT} {}-hand taxels (flattenTactileData flat order).",
+        side.token()
+    );
     Ok(taxels)
+}
+
+/// Parse the taxel YAML into both hands' maps.
+fn load_mapping(path: &Path) -> Result<GloveMapping> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading '{}'", path.display()))?;
+    serde_yaml::from_str(&text).with_context(|| format!("parsing taxel YAML '{}'", path.display()))
 }
 
 /// Load the glove photo, downscale it by [`DOWNSCALE`], and return packed RGBA
@@ -724,6 +1061,22 @@ fn load_background(path: &Path) -> Result<(Vec<u8>, usize, usize)> {
     let resized = img.resize_exact(tw, th, image::imageops::FilterType::Triangle);
     let rgba = resized.to_rgba8().into_raw();
     Ok((rgba, tw as usize, th as usize))
+}
+
+/// Horizontally mirror a packed RGBA image: output pixel `(x, y)` ← input pixel
+/// `(w-1-x, y)`. Used for the right hand, whose YAML taxel coords are the mirror
+/// of the left photo about its center, so the flipped photo overlays them
+/// pixel-for-pixel.
+fn mirror_rgba_horizontal(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut out = vec![0u8; rgba.len()];
+    for y in 0..h {
+        for x in 0..w {
+            let src = (y * w + (w - 1 - x)) * 4;
+            let dst = (y * w + x) * 4;
+            out[dst..dst + 4].copy_from_slice(&rgba[src..src + 4]);
+        }
+    }
+    out
 }
 
 /// Average pixel position of every taxel in each segment, keyed by segment name.
@@ -948,12 +1301,13 @@ fn heat_color(t: f32) -> [u8; 3] {
     [lerp(c0[0], c1[0]), lerp(c0[1], c1[1]), lerp(c0[2], c1[2])]
 }
 
-/// Log the per-frame `Points3D` cloud at `tactile/3d/points`: one dot per taxel
-/// at its precomputed world position, recolored/resized by `pressures[i]`.
-/// Position order matches the flat `dataOffset` taxel order; `pressures` is the
-/// same buffer the 2D heatmap uses, so dot `i` shares pressure `i`.
+/// Log the per-frame `Points3D` cloud at `entity`: one dot per taxel at its
+/// precomputed world position, recolored/resized by `pressures[i]`. Position
+/// order matches the flat `dataOffset` taxel order; `pressures` is the same buffer
+/// the 2D heatmap uses, so dot `i` shares pressure `i`.
 fn log_tactile_points_3d(
     rec: &rerun::RecordingStream,
+    entity: &str,
     positions: &[[f32; 3]],
     pressures: &[f32],
 ) -> RecordingStreamResult<()> {
@@ -969,7 +1323,7 @@ fn log_tactile_points_3d(
     }
 
     rec.log(
-        "tactile/3d/points",
+        entity,
         &Points3D::new(positions.iter().copied())
             .with_colors(colors)
             .with_radii(radii),
@@ -1323,11 +1677,16 @@ fn get_spread_for_segment(seg: &SegmentDef) -> Vec<(f32, f32)> {
 
 /// Precompute one world-space position per taxel (length [`TAXEL_COUNT`]),
 /// indexed by the flat `dataOffset` order. Each segment is anchored to a URDF
-/// frame via FK at zero joint angles; every taxel is `anchor * (offset +
-/// grid_spread)` with the spread applied on the plane's two local axes (left
-/// hand, so no per-hand mirroring). Validates that the segments cover exactly
-/// 100 taxels and that this matches the loaded YAML taxel count.
-fn compute_world_taxel_positions(urdf: &UrdfTree, yaml_taxels: usize) -> Result<Vec<[f32; 3]>> {
+/// frame via FK at zero joint angles; every taxel is
+/// `anchor * (offset + grid_spread)` with the spread applied on the plane's two
+/// local axes. Validates that the segments cover exactly 100 taxels and that this
+/// matches the loaded YAML taxel count. `side` selects the joint table / palm link
+/// and, for the right hand, the X mirror (see [`taxel_positions_from_fk`]).
+fn compute_world_taxel_positions(
+    side: HandSide,
+    urdf: &UrdfTree,
+    yaml_taxels: usize,
+) -> Result<Vec<[f32; 3]>> {
     let total: usize = SEGMENTS.iter().map(|seg| seg.count).sum();
     anyhow::ensure!(
         total == TAXEL_COUNT,
@@ -1338,7 +1697,47 @@ fn compute_world_taxel_positions(urdf: &UrdfTree, yaml_taxels: usize) -> Result<
         "SEGMENTS describe {total} taxels but the glove YAML has {yaml_taxels}"
     );
 
-    taxel_positions_from_fk(&FkModel::from_urdf(urdf))
+    taxel_positions_from_fk(side, &FkModel::from_urdf(urdf))
+}
+
+/// Compute taxel `t`'s surface offset in the anchor's LOCAL frame, with the grid
+/// spread folded in and the per-segment right-hand mirror applied.
+///
+/// The left hand uses the [`SEGMENTS`] offset verbatim. The right hand reuses the
+/// LEFT table but mirrors per segment, ported from prohand-studio's
+/// `TactileOverlay.tsx` (`rightMirrorXYZ` / `rightMirrorZ`):
+/// - Right PALM (`finger < 0`): full point-inversion — negate X, Y, and Z. The
+///   right palm link is rotated relative to the left, so a single-axis mirror
+///   lands the rows on the wrong surface; inverting all three components corrects
+///   it.
+/// - Right THUMB MCP (`finger == 0 && joint == 1`): negate Z only.
+/// - Any other right segment, and the entire left hand: NO mirror.
+///
+/// The mirror is applied AFTER the grid spread is folded into the offset, matching
+/// prohand-studio's ordering (spread first, then component negation, then the
+/// anchor world transform in [`taxel_positions_from_fk`]).
+fn segment_local_offset(side: HandSide, seg: &SegmentDef, t: usize) -> [f32; 3] {
+    let (axis_a, axis_b) = plane_to_axes(seg.plane);
+    let (spread_a, spread_b) = get_spread_for_segment(seg)[t];
+
+    let mut offset = seg.offset;
+    offset[axis_a] += spread_a;
+    offset[axis_b] += spread_b;
+
+    if side == HandSide::Right {
+        if seg.finger < 0 {
+            // Right palm link is rotated relative to left → full point-inversion
+            // (negate X, Y, Z) lands the rows on the correct surface.
+            // (prohand-studio TactileOverlay.tsx `rightMirrorXYZ`.)
+            offset = [-offset[0], -offset[1], -offset[2]];
+        } else if seg.finger == 0 && seg.joint == 1 {
+            // Right thumb MCP link has Z flipped relative to left. (`rightMirrorZ`.)
+            offset[2] = -offset[2];
+        }
+        // All other right segments share the left local-frame convention → no mirror.
+    }
+
+    offset
 }
 
 /// Lay out all [`SEGMENTS`] taxels in world space given a resolved kinematic
@@ -1346,25 +1745,35 @@ fn compute_world_taxel_positions(urdf: &UrdfTree, yaml_taxels: usize) -> Result<
 /// erroring if any slot is missing, written twice, or anchored to a missing
 /// frame. Split out from [`compute_world_taxel_positions`] so the layout can be
 /// tested against a synthetic [`FkModel`] without a real URDF on disk.
-fn taxel_positions_from_fk(fk: &FkModel) -> Result<Vec<[f32; 3]>> {
+///
+/// The left hand uses the [`SEGMENTS`] / [`LEFT_JOINTS`] / [`LEFT_PALM_LINK`]
+/// layout verbatim. The right hand reuses the same [`SEGMENTS`] table but applies
+/// the per-segment left→right MIRROR from [`segment_local_offset`] and switches
+/// anchors to [`RIGHT_JOINTS`] / [`RIGHT_PALM_LINK`].
+fn taxel_positions_from_fk(side: HandSide, fk: &FkModel) -> Result<Vec<[f32; 3]>> {
+    let joints = match side {
+        HandSide::Left => &LEFT_JOINTS,
+        HandSide::Right => &RIGHT_JOINTS,
+    };
+    let palm_link = match side {
+        HandSide::Left => LEFT_PALM_LINK,
+        HandSide::Right => RIGHT_PALM_LINK,
+    };
+
     let mut positions: Vec<Option<[f32; 3]>> = vec![None; TAXEL_COUNT];
 
     for seg in SEGMENTS {
         let anchor = if seg.finger < 0 {
-            fk.link_world_pose(PALM_LINK)
+            fk.link_world_pose(palm_link)
         } else {
-            let joint_name = LEFT_JOINTS[seg.finger as usize][seg.joint];
+            let joint_name = joints[seg.finger as usize][seg.joint];
             fk.joint_anchor_pose(joint_name).with_context(|| {
                 format!("URDF joint '{joint_name}' not found for tactile segment")
             })?
         };
 
-        let (axis_a, axis_b) = plane_to_axes(seg.plane);
-        let spread = get_spread_for_segment(seg);
-        for (t, (spread_a, spread_b)) in spread.into_iter().enumerate() {
-            let mut offset = seg.offset;
-            offset[axis_a] += spread_a;
-            offset[axis_b] += spread_b;
+        for t in 0..seg.count {
+            let offset = segment_local_offset(side, seg, t);
             let idx = seg.data_offset + t;
             anyhow::ensure!(
                 idx < TAXEL_COUNT && positions[idx].is_none(),
@@ -1381,18 +1790,19 @@ fn taxel_positions_from_fk(fk: &FkModel) -> Result<Vec<[f32; 3]>> {
         .collect()
 }
 
-/// Build and send the blueprint: a 3D view (URDF + tactile points, collision
-/// geometry hidden, GradientDark background), a 2D view for the heatmap overlay,
-/// and a time-series view for max pressure, laid out in a grid.
+/// Build and send the blueprint: ONE shared 3D view (both hands + both tactile
+/// clouds, collision geometry hidden, GradientDark background), TWO 2D views (one
+/// heatmap per hand), and ONE time-series view (both max-pressure scalars), laid
+/// out in a grid.
 ///
 /// The SDK's `Spatial3DView` wrapper exposes no `with_background`, and it hides
-/// the random view UUID it generates, so we cannot log a `Background` archetype
-/// to its `view/{uuid}/Background` path. Instead we build the whole blueprint by
-/// hand (mirroring `re_sdk::blueprint`'s `View`/`Container`/`Viewport`
+/// the random view UUID it generates, so we cannot log a `Background` archetype to
+/// its `view/{uuid}/Background` path. Instead we build the whole blueprint by hand
+/// (mirroring `re_sdk::blueprint`'s `View`/`Container`/`Viewport`
 /// `log_to_stream` plumbing) with fixed UUIDs we control, log the `Background`
 /// archetype to the 3D view's blueprint path, and ship the messages via
 /// [`RecordingStream::send_blueprint`].
-fn send_prohand_blueprint(rec: &RecordingStream, robot_name: &str) -> Result<()> {
+fn send_prohand_blueprint(rec: &RecordingStream, hands: &[TactileHand]) -> Result<()> {
     let application_id = rec
         .store_info()
         .map(|info| info.application_id().to_string())
@@ -1409,28 +1819,32 @@ fn send_prohand_blueprint(rec: &RecordingStream, robot_name: &str) -> Result<()>
     // Stable UUIDs so the 3D view's Background path is known up front and the
     // viewport's root container resolves to the grid we log.
     let view_3d = blueprint_uuid(0x01);
-    let view_2d = blueprint_uuid(0x02);
-    let view_plot = blueprint_uuid(0x03);
+    let view_2d_left = blueprint_uuid(0x02);
+    let view_2d_right = blueprint_uuid(0x03);
+    let view_plot = blueprint_uuid(0x04);
     let grid = blueprint_uuid(0x10);
 
-    // 3D view: show the URDF and the world-space tactile dots at
-    // `tactile/3d/points` (anchored to the robot root frame via a
-    // CoordinateFrame, so they have a transform path to the view target). Hide
-    // the collision subtree, the 2D heatmap (`/tactile/2d/**`), and the
-    // `tactile/max_pressure` Scalars stream (which has no 3D transform path),
-    // then give the view the dark-gradient background.
+    // 3D view: show BOTH URDFs and BOTH world-space tactile clouds (each anchored
+    // to its hand's root frame via a CoordinateFrame, so they have a transform
+    // path to the view target). Hide both robots' collision subtrees, the 2D
+    // heatmaps (`/tactile/2d/**`), and the `/tactile/max_pressure/**` Scalars
+    // streams (which have no 3D transform path), then give the view the dark
+    // gradient background.
+    let mut contents_3d = vec![
+        "/**".to_owned(),
+        "- /tactile/2d/**".to_owned(),
+        "- /tactile/max_pressure/**".to_owned(),
+    ];
+    for hand in hands {
+        contents_3d.push(format!("- /{}/collision_geometries/**", hand.robot_name));
+    }
     log_view_blueprint(
         &bp,
         &view_3d,
         "3D",
         "ProHand + Tactile (3D)",
         "/",
-        &[
-            "/**".to_owned(),
-            "- /tactile/2d/**".to_owned(),
-            "- /tactile/max_pressure".to_owned(),
-            format!("- /{robot_name}/collision_geometries/**"),
-        ],
+        &contents_3d,
     )?;
     bp.log(
         format!("view/{}/Background", view_3d.path),
@@ -1438,16 +1852,24 @@ fn send_prohand_blueprint(rec: &RecordingStream, robot_name: &str) -> Result<()>
     )
     .context("logging GradientDark background to the 3D view")?;
 
-    // 2D view: show the per-frame composited photo+heatmap stream at
-    // `tactile/2d/display`. We point contents at that single opaque entity
-    // (rather than `$origin/**`) so the static `tactile/2d/background` image
-    // never stacks on top of / under the composite and hides the heatmap.
+    // 2D views: one per hand's composited photo+heatmap stream at
+    // `tactile/2d/<side>/display`. Contents point at that single opaque entity
+    // (rather than `$origin/**`) so the static `…/background` image never stacks
+    // on top of / under the composite and hides the heatmap.
     log_view_blueprint(
         &bp,
-        &view_2d,
+        &view_2d_left,
         "2D",
-        "Tactile Heatmap (2D)",
-        "/tactile/2d",
+        "Tactile Heatmap (Left)",
+        "/tactile/2d/left",
+        &["$origin/display".to_owned()],
+    )?;
+    log_view_blueprint(
+        &bp,
+        &view_2d_right,
+        "2D",
+        "Tactile Heatmap (Right)",
+        "/tactile/2d/right",
         &["$origin/display".to_owned()],
     )?;
     log_view_blueprint(
@@ -1459,8 +1881,8 @@ fn send_prohand_blueprint(rec: &RecordingStream, robot_name: &str) -> Result<()>
         &["$origin/**".to_owned()],
     )?;
 
-    // Grid container holding the three views, set as the viewport root.
-    let children: Vec<IncludedContent> = [&view_3d, &view_2d, &view_plot]
+    // Grid container holding the four views, set as the viewport root.
+    let children: Vec<IncludedContent> = [&view_3d, &view_2d_left, &view_2d_right, &view_plot]
         .into_iter()
         .map(|v| IncludedContent::from(format!("view/{}", v.path).as_str()))
         .collect();
@@ -1577,8 +1999,8 @@ fn resolve_urdf_path(manifest: &Path, path: &Path) -> Result<PathBuf> {
     };
     std::fs::canonicalize(&candidate).with_context(|| {
         format!(
-            "could not find URDF at '{}'. Pass `--urdf <path>` or initialize the \
-             `third-party/pro-models` submodule if the default model is missing.",
+            "could not find URDF at '{}'. Pass `--left <PATH>` / `--right <PATH>` or initialize \
+             the `third-party/pro-models` submodule if the default models are missing.",
             candidate.display()
         )
     })
@@ -1912,15 +2334,15 @@ mod tests {
         }
     }
 
-    /// Regression test for the 2D/3D taxel-ordering blocker: the flat buffer the
-    /// loader produces must place each taxel at the index the 3D `SEGMENTS`
-    /// `data_offset` table assigns to that segment. Built from the real embedded
-    /// glove mapping. This FAILS on the old USB-sorted loader (flat index 0 was
-    /// the lowest USB index, `t_MCP` 6, not `t_DIP`) and PASSES once the loader
-    /// emits `flattenTactileData` order.
-    #[test]
-    fn flat_taxel_order_matches_segment_data_offsets() {
-        // Expected segment owner per flat index, straight from the 3D table.
+    /// Helper: load the embedded glove mapping from disk.
+    fn embedded_mapping() -> GloveMapping {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(TAXEL_MAPPING_REL);
+        load_mapping(&path).expect("loading the embedded glove mapping")
+    }
+
+    /// The expected segment owner per flat index, straight from the 3D table
+    /// (identical for both hands — same `data_offset`/`count`).
+    fn expected_flat_owners() -> Vec<&'static str> {
         let mut expected: Vec<&str> = vec![""; TAXEL_COUNT];
         for seg in SEGMENTS {
             let name = segment_yaml_name(seg);
@@ -1934,9 +2356,20 @@ mod tests {
             expected.iter().all(|name| !name.is_empty()),
             "SEGMENTS leave a flat slot unowned"
         );
+        expected
+    }
 
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(TAXEL_MAPPING_REL);
-        let taxels = load_taxels(&path).expect("loading the embedded glove mapping");
+    /// Regression test for the 2D/3D taxel-ordering blocker: the flat buffer the
+    /// loader produces must place each taxel at the index the 3D `SEGMENTS`
+    /// `data_offset` table assigns to that segment. Built from the real embedded
+    /// glove mapping. This FAILS on the old USB-sorted loader (flat index 0 was
+    /// the lowest USB index, `t_MCP` 6, not `t_DIP`) and PASSES once the loader
+    /// emits `flattenTactileData` order.
+    #[test]
+    fn flat_taxel_order_matches_segment_data_offsets() {
+        let expected = expected_flat_owners();
+        let mapping = embedded_mapping();
+        let taxels = load_taxels(HandSide::Left, &mapping).expect("flattening left hand");
         assert_eq!(taxels.len(), TAXEL_COUNT);
 
         for (i, taxel) in taxels.iter().enumerate() {
@@ -1949,7 +2382,30 @@ mod tests {
         // The v0 mapping is fully populated, so every flat slot is a real sensor.
         assert!(
             taxels.iter().all(|taxel| taxel.present),
-            "embedded v0 mapping should fill all 100 taxels"
+            "embedded v0 mapping should fill all 100 left taxels"
+        );
+    }
+
+    /// Right-hand analogue of `flat_taxel_order_matches_segment_data_offsets`:
+    /// the right_hand map uses the same segment keys/counts, so the flattened
+    /// buffer must reproduce the same per-index segment ownership.
+    #[test]
+    fn right_flat_taxel_order_matches_segment_data_offsets() {
+        let expected = expected_flat_owners();
+        let mapping = embedded_mapping();
+        let taxels = load_taxels(HandSide::Right, &mapping).expect("flattening right hand");
+        assert_eq!(taxels.len(), TAXEL_COUNT);
+
+        for (i, taxel) in taxels.iter().enumerate() {
+            assert_eq!(
+                taxel.segment, expected[i],
+                "right flat index {i}: loader segment '{}' != dataOffset owner '{}'",
+                taxel.segment, expected[i]
+            );
+        }
+        assert!(
+            taxels.iter().all(|taxel| taxel.present),
+            "embedded v0 mapping should fill all 100 right taxels"
         );
     }
 
@@ -2072,6 +2528,14 @@ mod tests {
     }
 
     #[test]
+    fn mirror_rgba_horizontal_flips_columns() {
+        // 2×1 image: pixel 0 red, pixel 1 green. Mirror swaps them.
+        let rgba = vec![255, 0, 0, 255, 0, 255, 0, 255];
+        let out = mirror_rgba_horizontal(&rgba, 2, 1);
+        assert_eq!(out, vec![0, 255, 0, 255, 255, 0, 0, 255]);
+    }
+
+    #[test]
     fn parses_face_vertex_indices() {
         assert_eq!(parse_face_indices("2 1 3", 0), [1, 0, 2]);
         assert_eq!(parse_face_indices("1/2/3 4//5 6", 0), [0, 3, 5]);
@@ -2180,14 +2644,24 @@ mod tests {
     }
 
     /// Synthetic kinematic model exposing every URDF frame the [`SEGMENTS`] table
-    /// anchors to, so the layout can be exercised without a URDF on disk. Each
-    /// anchor gets a distinct origin so finger taxels land away from the palm.
-    fn synthetic_fk() -> FkModel {
+    /// anchors to for the given hand, so the layout can be exercised without a
+    /// URDF on disk. Each anchor gets a distinct origin so finger taxels land away
+    /// from the palm.
+    fn synthetic_fk(side: HandSide) -> FkModel {
+        let joints = match side {
+            HandSide::Left => &LEFT_JOINTS,
+            HandSide::Right => &RIGHT_JOINTS,
+        };
+        let palm_link = match side {
+            HandSide::Left => LEFT_PALM_LINK,
+            HandSide::Right => RIGHT_PALM_LINK,
+        };
+
         let mut child_to_joint = BTreeMap::new();
         let mut joint_child = BTreeMap::new();
 
         child_to_joint.insert(
-            PALM_LINK.to_owned(),
+            palm_link.to_owned(),
             JointOrigin {
                 parent: "root".to_owned(),
                 xyz: [0.0, 0.0, 0.0],
@@ -2199,7 +2673,7 @@ mod tests {
             if seg.finger < 0 {
                 continue;
             }
-            let name = LEFT_JOINTS[seg.finger as usize][seg.joint];
+            let name = joints[seg.finger as usize][seg.joint];
             let child = format!("{name}_child");
             child_to_joint.insert(
                 child.clone(),
@@ -2220,7 +2694,8 @@ mod tests {
 
     #[test]
     fn fk_layout_produces_exactly_100_positions() {
-        let positions = taxel_positions_from_fk(&synthetic_fk()).expect("layout should succeed");
+        let positions =
+            taxel_positions_from_fk(HandSide::Left, &synthetic_fk(HandSide::Left)).expect("layout");
         assert_eq!(positions.len(), TAXEL_COUNT);
         assert!(
             positions.iter().all(|p| p.iter().all(|c| c.is_finite())),
@@ -2229,8 +2704,74 @@ mod tests {
     }
 
     #[test]
+    fn right_fk_layout_produces_exactly_100_finite_positions() {
+        let positions = taxel_positions_from_fk(HandSide::Right, &synthetic_fk(HandSide::Right))
+            .expect("right layout");
+        assert_eq!(positions.len(), TAXEL_COUNT);
+        assert!(
+            positions.iter().all(|p| p.iter().all(|c| c.is_finite())),
+            "all right-hand positions must be finite"
+        );
+    }
+
+    /// The right hand mirrors the left per segment (prohand-studio's
+    /// `rightMirrorXYZ` / `rightMirrorZ`): the right PALM offset is fully
+    /// point-inverted, the right THUMB MCP offset has only Z negated, and every
+    /// other right segment matches the left offset exactly. Checked on the LOCAL
+    /// offset produced by [`segment_local_offset`] so the rule is verified without
+    /// a URDF / anchor transform.
+    #[test]
+    fn right_mirror_is_per_segment() {
+        let mut saw_palm = false;
+        let mut saw_thumb_mcp = false;
+        let mut saw_other_finger = false;
+
+        for seg in SEGMENTS {
+            for t in 0..seg.count {
+                let l = segment_local_offset(HandSide::Left, seg, t);
+                let r = segment_local_offset(HandSide::Right, seg, t);
+
+                if seg.finger < 0 {
+                    // Palm: full point-inversion of all three components.
+                    saw_palm = true;
+                    assert!((r[0] + l[0]).abs() < 1e-6, "palm taxel: X not negated");
+                    assert!((r[1] + l[1]).abs() < 1e-6, "palm taxel: Y not negated");
+                    assert!((r[2] + l[2]).abs() < 1e-6, "palm taxel: Z not negated");
+                } else if seg.finger == 0 && seg.joint == 1 {
+                    // Thumb MCP: negate Z only, X/Y unchanged.
+                    saw_thumb_mcp = true;
+                    assert!((r[0] - l[0]).abs() < 1e-6, "thumb MCP taxel: X changed");
+                    assert!((r[1] - l[1]).abs() < 1e-6, "thumb MCP taxel: Y changed");
+                    assert!((r[2] + l[2]).abs() < 1e-6, "thumb MCP taxel: Z not negated");
+                } else {
+                    // Any other finger/joint: no mirror at all.
+                    saw_other_finger = true;
+                    assert!((r[0] - l[0]).abs() < 1e-6, "non-mirrored taxel: X changed");
+                    assert!((r[1] - l[1]).abs() < 1e-6, "non-mirrored taxel: Y changed");
+                    assert!((r[2] - l[2]).abs() < 1e-6, "non-mirrored taxel: Z changed");
+                }
+            }
+        }
+
+        // Guard against the table changing so the test silently covers no cases.
+        assert!(
+            saw_palm,
+            "no palm segment exercised the rightMirrorXYZ branch"
+        );
+        assert!(
+            saw_thumb_mcp,
+            "no thumb-MCP segment exercised the rightMirrorZ branch"
+        );
+        assert!(
+            saw_other_finger,
+            "no other-finger segment exercised the no-mirror branch"
+        );
+    }
+
+    #[test]
     fn fk_layout_spreads_a_segment_across_distinct_points() {
-        let positions = taxel_positions_from_fk(&synthetic_fk()).expect("layout should succeed");
+        let positions =
+            taxel_positions_from_fk(HandSide::Left, &synthetic_fk(HandSide::Left)).expect("layout");
         // Thumb MCP fills flat slots 6..16 — its taxels must not collapse to a
         // single point (the grid spread separates them).
         let seg = &SEGMENTS[0];
