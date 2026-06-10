@@ -27,8 +27,11 @@ struct Cli {
     /// Filter topic (default: robot_joints)
     #[arg(short, long, default_value = "robot_joints")]
     topic: String,
-    /// MJCF model path (supports `<include/>`), relative to `project_robot_joint_pubsub/`
-    #[arg(long, default_value = "pro-models/example/scenes/left_hand_scene.xml")]
+    /// MJCF model path (supports `<include/>`), relative to `project_robot_joint_pubsub/` (lives under `third-party/`)
+    #[arg(
+        long,
+        default_value = "../third-party/pro-models/example/scenes/left_hand_scene.xml"
+    )]
     model: PathBuf,
 }
 

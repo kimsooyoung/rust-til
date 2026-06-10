@@ -3,11 +3,30 @@ name = "utils_2_rerun"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-description = "Runnable rerun 0.32 logging examples (ex01-ex04): ex01-ex03 spawn the rerun viewer; ex04 saves an .rrd for later replay."
+description = "Runnable rerun 0.32 logging examples (ex01-ex06): ex01-ex03 spawn the rerun viewer; ex04 saves an .rrd for later replay; ex05 imports a URDF and drives its joints via egui sliders; ex06 overlays a synthetic tactile-glove 2D heatmap + 3D Points3D on a ProHand URDF."
 default-run = "ex01"
 
 [dependencies]
-# Logging SDK only — the rerun *viewer* is the separately installed CLI
-# (`cargo install rerun-cli --locked`). `spawn()` shells out to that CLI, so we
-# do not need the heavy `native_viewer`/`web_viewer`/`server` features here.
-rerun = { version = "0.32", default-features = false, features = ["sdk"] }
+# Logging SDK plus the `importers` feature (URDF loader used by ex05). The rerun
+# *viewer* is the separately installed CLI (`cargo install rerun-cli --locked`);
+# `spawn()` shells out to that CLI, so we still avoid the heavy
+# `native_viewer`/`web_viewer`/`server` features here.
+rerun = { version = "0.32", default-features = false, features = ["sdk", "importers"] }
+# ex06 only: blueprint archetypes/components (Background, ViewBlueprint, …) used
+# to build the 3D view's GradientDark background by hand, since the rerun SDK's
+# `Spatial3DView` wrapper exposes no `with_background`.
+re_sdk_types = { version = "0.32", default-features = false }
+
+# ex05/ex06: error context and CLI parsing.
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive"] }
+# ex05 only: the egui slider UI.
+eframe = "0.29"
+# ex06 only: decode/resize the glove photo and parse the taxel mapping YAML.
+image = "0.25"
+serde = { version = "1.0", features = ["derive"] }
+serde_yaml = "0.9"
+# ex06 only: preserve the YAML file's per-segment taxel insertion order so the
+# flattened buffer matches prohand-studio's `flattenTactileData` ordering (a
+# plain BTreeMap would re-sort by USB index and break 2D/3D taxel alignment).
+indexmap = { version = "2", features = ["serde"] }
