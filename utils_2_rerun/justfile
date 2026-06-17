@@ -10,7 +10,7 @@
 #   run_ex04       — Advanced robot debug session, saved to an .rrd (no spawn)
 #   replay_ex04    — open the .rrd produced by ex04 in the rerun viewer
 #   run_ex05       — dual-hand URDF import + egui joint sliders (spawns the viewer)
-#   run_ex06       — tactile glove 2D heatmap + 3D Points3D on URDF (spawns viewer)
+#   run_ex06       — moving URDF base + egocentric & wrist camera dashboard (spawns viewer)
 #   run_ex06_save  — same as run_ex06 but writes an .rrd (no spawn)
 #   replay_ex06    — open the .rrd produced by run_ex06_save in the rerun viewer
 #   run_ex01_06    — build every bin, then echo how to run each example
@@ -68,11 +68,12 @@ replay_ex04 path="recording.rrd":
 run_ex05 gap="0.3":
     @cargo run --release --bin ex05 -- --gap "{{gap}}"
 
-# ex06 — dual-hand tactile glove: two 2D heatmaps + two 3D tactile clouds (spawns the viewer)
-# Spawns BOTH ProHand hands (left + right), `gap` meters apart, each with a 2D
-# heatmap and a 3D Points3D tactile cloud. URDF paths use the clap defaults.
-run_ex06 frames="600" gap="0.3":
-    @cargo run --release --bin ex06 -- --frames "{{frames}}" --gap "{{gap}}"
+# ex06 — moving URDF base + egocentric & wrist camera dashboard (spawns the viewer)
+# Streams a single ProHand URDF whose base glides + rotates through space, beside
+# two synthetic animating camera images (egocentric + wrist) in one dashboard
+# blueprint. URDF path uses the clap default, so `just run_ex06` needs no typing.
+run_ex06 frames="600":
+    @cargo run --release --bin ex06 -- --frames "{{frames}}"
 
 # run_ex06_save — same as run_ex06 but writes an .rrd instead of spawning a viewer
 run_ex06_save path="recording_ex06.rrd" frames="600":
@@ -92,5 +93,5 @@ run_ex01_06:
     @echo "  just run_ex04   # Robot debug session -> recording.rrd (no spawn)"
     @echo "  just replay_ex04  # open recording.rrd in the rerun viewer"
     @echo "  just run_ex05   # dual-hand URDF import + egui joint sliders (spawns viewer)"
-    @echo "  just run_ex06   # dual-hand tactile glove heatmap + 3D Points3D (spawns viewer)"
+    @echo "  just run_ex06   # moving URDF base + egocentric & wrist camera dashboard (spawns viewer)"
     @echo "  just run_ex06_save  # ex06 -> recording_ex06.rrd (no spawn)"
