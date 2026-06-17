@@ -132,7 +132,6 @@ just watch-project-notes
 just run <project_name>
 
 # Run specific projects with TERM set (for TUI applications)
-just run-tui-tut
 just run-inventory-system
 
 # Run project_robot_joint_pubsub binaries (requires MUJOCO_DOWNLOAD_DIR)

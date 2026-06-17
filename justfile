@@ -39,11 +39,6 @@ install-prerequisites:
 pre-commit:
     @pre-commit run --all-files
 
-# Legacy demo: `tui_tut/` has no per-project justfile of its own.
-[group('repo')]
-run-tui-tut:
-    @cd "{{justfile_directory()}}/tui_tut" && TERM=xterm-256color cargo run
-
 # ─── Learning chapters ──────────────────────────────────────────────────────────
 # Dispatch `just lecture_N [recipe ...]` into the chapter's own justfile.
 

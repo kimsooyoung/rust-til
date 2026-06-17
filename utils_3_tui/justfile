@@ -1,0 +1,35 @@
+# Workspace dispatcher for utils_3_tui — a ratatui + crossterm tutorial.
+# Each example is its own crate in the workspace (shared/ holds the reusable
+# helpers; exNN_*/ holds one lesson binary). Each `run_…` recipe launches one
+# interactive full-screen TUI lesson in the current terminal (no tmux: a single
+# TUI owns the whole screen). Quit any lesson with q / Esc / Ctrl-C; it restores
+# the terminal on exit.
+#
+# Recipes:
+#   build-all — release-build every workspace crate (all bins)
+#   clippy    — workspace lint with warnings denied
+#   fmt       — check rustfmt (no write)
+#   run_ex01  — the safe enter/restore skeleton + a live draw loop
+#
+# More lessons (run_ex02 …) will be added here as the course grows.
+
+set shell := ['bash', '-cu']
+
+default:
+    @just --list
+
+# build-all — release-build every workspace crate
+build-all:
+    @cargo build --release --workspace
+
+# clippy — workspace lint with warnings denied
+clippy:
+    @cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+# fmt — check rustfmt (no write)
+fmt:
+    @cargo fmt --all -- --check
+
+# ex01 — safe terminal enter/restore + a visibly-alive immediate-mode draw loop
+run_ex01:
+    TERM=xterm-256color cargo run -p ex01_hello_terminal

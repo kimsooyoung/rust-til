@@ -1,0 +1,11 @@
+[package]
+name = "ex01_hello_terminal"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+ratatui.workspace = true
+crossterm.workspace = true
+anyhow.workspace = true
+shared.workspace = true

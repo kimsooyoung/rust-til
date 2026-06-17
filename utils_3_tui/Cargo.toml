@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = [
+    "shared",
+    "ex01_hello_terminal",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+ratatui = "0.29"
+crossterm = "0.28"
+anyhow = "1"
+shared = { path = "shared" }

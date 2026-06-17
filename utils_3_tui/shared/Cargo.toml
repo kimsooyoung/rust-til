@@ -1,0 +1,14 @@
+[package]
+name = "shared"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Shared terminal-lifecycle helpers (and, later, theme + dummy data generators) for utils_3_tui examples."
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+ratatui.workspace = true
+crossterm.workspace = true
+anyhow.workspace = true
