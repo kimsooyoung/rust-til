@@ -11,8 +11,9 @@
 #   fmt       — check rustfmt (no write)
 #   run_ex01  — the safe enter/restore skeleton + a live draw loop
 #   run_ex02  — the draw/event loop up close: poll vs read, key + resize events
+#   run_ex03  — Layout & Constraint basics: nested splits → a live 2×2 grid
 #
-# More lessons (run_ex03 …) will be added here as the course grows.
+# More lessons (run_ex04 …) will be added here as the course grows.
 
 set shell := ['bash', '-cu']
 
@@ -38,3 +39,7 @@ run_ex01:
 # ex02 — the draw/event loop up close: poll vs read, key + resize event types
 run_ex02:
     TERM=xterm-256color cargo run -p ex02_draw_event_loop
+
+# ex03 — Layout & Constraint basics: nested splits driving a live 2×2 grid
+run_ex03:
+    TERM=xterm-256color cargo run -p ex03_layout_basics
