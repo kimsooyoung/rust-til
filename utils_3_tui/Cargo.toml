@@ -6,6 +6,7 @@ members = [
     "ex02_draw_event_loop",
     "ex03_layout_basics",
     "ex04_core_widgets",
+    "ex05_stateful_list_table",
 ]
 
 [workspace.package]
