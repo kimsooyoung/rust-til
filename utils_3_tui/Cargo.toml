@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "shared",
     "ex01_hello_terminal",
+    "ex02_draw_event_loop",
 ]
 
 [workspace.package]

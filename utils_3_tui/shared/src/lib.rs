@@ -60,6 +60,7 @@ pub mod terminal {
     // Import crossterm via ratatui's re-export so these types are byte-identical to the
     // ones ratatui's backend expects; the direct `crossterm` dep in Cargo.toml is what
     // lets these lessons name and teach the crate.
+    use ratatui::crossterm::event::{DisableMouseCapture, EnableMouseCapture};
     use ratatui::crossterm::execute;
     use ratatui::crossterm::terminal::{
         EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -105,42 +106,115 @@ pub mod terminal {
     /// Returns an error if raw mode cannot be enabled, the alternate screen
     /// cannot be entered, or ratatui fails to build the [`Terminal`].
     pub fn init() -> Result<Tui> {
+        install_panic_hook();
+
+        enable_raw_mode().context("failed to enable raw mode")?;
+        execute!(stdout(), EnterAlternateScreen).context("failed to enter the alternate screen")?;
+
+        build_terminal()
+    }
+
+    /// Enter "TUI mode" *with mouse capture enabled* and return a ready-to-draw
+    /// [`Tui`].
+    ///
+    /// This is the mouse-aware sibling of [`init`]. It performs the same steps in
+    /// the same order — install the chaining panic hook, enable raw mode, switch
+    /// to the alternate screen — and then additionally enables **mouse capture**
+    /// so the program receives [`Event::Mouse`](ratatui::crossterm::event::Event)
+    /// events (clicks, scroll, drag, motion).
+    ///
+    /// ## Why this is a separate function (the teaching point)
+    ///
+    /// Mouse capture is *extra* global terminal state with its own teardown cost:
+    /// once enabled, the terminal stops handling the mouse normally (you can no
+    /// longer select/copy text with the mouse the usual way) until it is
+    /// explicitly disabled again. Most lessons only care about the keyboard and a
+    /// resize, so paying that cost — and the risk of leaving it on — would be pure
+    /// downside for them. Keeping mouse capture opt-in via this dedicated
+    /// constructor means [`init`] stays the cheap default and only lessons that
+    /// genuinely want mouse input reach for [`init_with_mouse`].
+    ///
+    /// Crucially, the panic hook installed here is the **same** chaining hook
+    /// [`init`] installs, and that hook now also runs [`DisableMouseCapture`] as
+    /// part of teardown (see [`restore`]). So mouse capture is torn down on *both*
+    /// the normal-exit path and the panic path — there is no exit through which a
+    /// captured mouse can leak out into the user's restored shell.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if raw mode cannot be enabled, the alternate screen
+    /// cannot be entered, mouse capture cannot be enabled, or ratatui fails to
+    /// build the [`Terminal`].
+    pub fn init_with_mouse() -> Result<Tui> {
+        install_panic_hook();
+
+        enable_raw_mode().context("failed to enable raw mode")?;
+        // Enter the alternate screen and enable mouse capture together: both are
+        // entering "extra terminal state" and both are undone by `restore`.
+        execute!(stdout(), EnterAlternateScreen, EnableMouseCapture)
+            .context("failed to enter the alternate screen with mouse capture")?;
+
+        build_terminal()
+    }
+
+    /// Leave "TUI mode": switch off the alternate screen, disable mouse capture,
+    /// and disable raw mode.
+    ///
+    /// Call this on the normal exit path of every lesson. It is also invoked
+    /// automatically by the panic hook that [`init`] / [`init_with_mouse`]
+    /// install, so the terminal is restored whether the program ends cleanly or
+    /// unwinds.
+    ///
+    /// The operations are the mirror image of [`init`] / [`init_with_mouse`],
+    /// applied in reverse order: leave the alternate screen first (so the cursor
+    /// returns to the original buffer), then disable mouse capture, then disable
+    /// raw mode.
+    ///
+    /// Note that [`DisableMouseCapture`] is run **unconditionally**, even for
+    /// lessons that entered with plain [`init`] and never enabled capture. That is
+    /// safe: disabling capture that was never enabled just emits the (harmless)
+    /// disable escape sequence, so a single teardown path can serve both
+    /// constructors without tracking whether the mouse was on.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if any teardown step fails. On the panic path the caller
+    /// deliberately ignores this.
+    pub fn restore() -> Result<()> {
+        // Leave alternate screen and disable mouse capture in one batch (the
+        // inverse of how `init_with_mouse` set them up), then drop raw mode last.
+        execute!(stdout(), LeaveAlternateScreen, DisableMouseCapture)
+            .context("failed to leave the alternate screen / disable mouse capture")?;
+        disable_raw_mode().context("failed to disable raw mode")?;
+        Ok(())
+    }
+
+    /// Install the chaining panic hook shared by [`init`] and [`init_with_mouse`].
+    ///
+    /// Factored out so the two constructors install *exactly* the same hook and
+    /// the restore logic lives in one place ([`restore`]). The hook restores the
+    /// terminal first — including disabling mouse capture — then chains to the
+    /// previously installed hook so the normal backtrace still prints into the
+    /// now-clean shell.
+    fn install_panic_hook() {
         // Chain, don't clobber: grab whatever hook is currently installed so we
         // can still defer to it after we have cleaned the terminal up.
         let previous_hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |panic_info| {
             // Best-effort restore: we are already panicking, so there is nothing
             // sensible to do with an error here except ignore it and let the
-            // real backtrace through.
+            // real backtrace through. `restore` also disables mouse capture, so
+            // the panic path tears down everything `init_with_mouse` set up.
             let _ = restore();
             previous_hook(panic_info);
         }));
-
-        enable_raw_mode().context("failed to enable raw mode")?;
-        execute!(stdout(), EnterAlternateScreen).context("failed to enter the alternate screen")?;
-
-        let backend = CrosstermBackend::new(stdout());
-        let terminal = Terminal::new(backend).context("failed to create the ratatui terminal")?;
-        Ok(terminal)
     }
 
-    /// Leave "TUI mode": switch off the alternate screen and disable raw mode.
-    ///
-    /// Call this on the normal exit path of every lesson. It is also invoked
-    /// automatically by the panic hook that [`init`] installs, so the terminal
-    /// is restored whether the program ends cleanly or unwinds.
-    ///
-    /// The operations are the mirror image of [`init`], applied in reverse
-    /// order: leave the alternate screen first (so the cursor returns to the
-    /// original buffer), then disable raw mode.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if leaving the alternate screen or disabling raw mode
-    /// fails. On the panic path the caller deliberately ignores this.
-    pub fn restore() -> Result<()> {
-        execute!(stdout(), LeaveAlternateScreen).context("failed to leave the alternate screen")?;
-        disable_raw_mode().context("failed to disable raw mode")?;
-        Ok(())
+    /// Build the ratatui [`Terminal`] over standard output. Shared by [`init`]
+    /// and [`init_with_mouse`]; the only difference between them is which terminal
+    /// state they enable before this point.
+    fn build_terminal() -> Result<Tui> {
+        let backend = CrosstermBackend::new(stdout());
+        Terminal::new(backend).context("failed to create the ratatui terminal")
     }
 }

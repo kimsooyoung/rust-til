@@ -1,0 +1,11 @@
+[package]
+name = "ex02_draw_event_loop"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+ratatui.workspace = true
+crossterm.workspace = true
+anyhow.workspace = true
+shared.workspace = true

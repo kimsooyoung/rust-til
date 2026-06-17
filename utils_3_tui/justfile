@@ -10,8 +10,9 @@
 #   clippy    — workspace lint with warnings denied
 #   fmt       — check rustfmt (no write)
 #   run_ex01  — the safe enter/restore skeleton + a live draw loop
+#   run_ex02  — the draw/event loop up close: poll vs read, key + resize events
 #
-# More lessons (run_ex02 …) will be added here as the course grows.
+# More lessons (run_ex03 …) will be added here as the course grows.
 
 set shell := ['bash', '-cu']
 
@@ -33,3 +34,7 @@ fmt:
 # ex01 — safe terminal enter/restore + a visibly-alive immediate-mode draw loop
 run_ex01:
     TERM=xterm-256color cargo run -p ex01_hello_terminal
+
+# ex02 — the draw/event loop up close: poll vs read, key + resize event types
+run_ex02:
+    TERM=xterm-256color cargo run -p ex02_draw_event_loop
