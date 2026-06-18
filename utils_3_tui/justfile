@@ -15,8 +15,9 @@
 #   run_ex04  — Core widgets: Block, Paragraph, Tabs, and a plain List
 #   run_ex05  — Stateful widgets: ListState/TableState selection & auto-scroll
 #   run_ex06  — Data-viz widgets: Gauge, LineGauge, Sparkline, Chart, BarChart
+#   run_ex07  — Style & theme: Style/Color/Modifier, a reusable Theme, thresholds
 #
-# More lessons (run_ex07 …) will be added here as the course grows.
+# More lessons (run_ex08 …) will be added here as the course grows.
 
 set shell := ['bash', '-cu']
 
@@ -58,3 +59,7 @@ run_ex05:
 # ex06 — Data-viz widgets: live Gauge, LineGauge, Sparkline, Chart, and BarChart
 run_ex06:
     TERM=xterm-256color cargo run -p ex06_dataviz_widgets
+
+# ex07 — Style & theme: Style/Color/Modifier, a reusable Theme, threshold coloring
+run_ex07:
+    TERM=xterm-256color cargo run -p ex07_style_theme

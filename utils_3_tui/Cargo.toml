@@ -8,6 +8,7 @@ members = [
     "ex04_core_widgets",
     "ex05_stateful_list_table",
     "ex06_dataviz_widgets",
+    "ex07_style_theme",
 ]
 
 [workspace.package]
