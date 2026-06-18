@@ -14,8 +14,9 @@
 #   run_ex03  — Layout & Constraint basics: nested splits → a live 2×3 grid
 #   run_ex04  — Core widgets: Block, Paragraph, Tabs, and a plain List
 #   run_ex05  — Stateful widgets: ListState/TableState selection & auto-scroll
+#   run_ex06  — Data-viz widgets: Gauge, LineGauge, Sparkline, Chart, BarChart
 #
-# More lessons (run_ex06 …) will be added here as the course grows.
+# More lessons (run_ex07 …) will be added here as the course grows.
 
 set shell := ['bash', '-cu']
 
@@ -53,3 +54,7 @@ run_ex04:
 # ex05 — Stateful widgets: ListState/TableState selection, focus, and auto-scroll
 run_ex05:
     TERM=xterm-256color cargo run -p ex05_stateful_list_table
+
+# ex06 — Data-viz widgets: live Gauge, LineGauge, Sparkline, Chart, and BarChart
+run_ex06:
+    TERM=xterm-256color cargo run -p ex06_dataviz_widgets

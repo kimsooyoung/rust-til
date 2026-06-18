@@ -7,6 +7,7 @@ members = [
     "ex03_layout_basics",
     "ex04_core_widgets",
     "ex05_stateful_list_table",
+    "ex06_dataviz_widgets",
 ]
 
 [workspace.package]
@@ -18,4 +19,5 @@ license = "MIT OR Apache-2.0"
 ratatui = "0.29"
 crossterm = "0.28"
 anyhow = "1"
+sysinfo = "0.39"
 shared = { path = "shared" }

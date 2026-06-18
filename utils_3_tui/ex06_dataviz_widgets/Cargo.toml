@@ -1,0 +1,12 @@
+[package]
+name = "ex06_dataviz_widgets"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+ratatui.workspace = true
+crossterm.workspace = true
+anyhow.workspace = true
+sysinfo.workspace = true
+shared.workspace = true
