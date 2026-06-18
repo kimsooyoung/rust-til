@@ -16,8 +16,9 @@
 #   run_ex05  — Stateful widgets: ListState/TableState selection & auto-scroll
 #   run_ex06  — Data-viz widgets: Gauge, LineGauge, Sparkline, Chart, BarChart
 #   run_ex07  — Style & theme: Style/Color/Modifier, a reusable Theme, thresholds
+#   run_ex08  — App architecture: Event→Action→update→view (Elm/TEA), testable update
 #
-# More lessons (run_ex08 …) will be added here as the course grows.
+# More lessons (run_ex09 …) will be added here as the course grows.
 
 set shell := ['bash', '-cu']
 
@@ -63,3 +64,7 @@ run_ex06:
 # ex07 — Style & theme: Style/Color/Modifier, a reusable Theme, threshold coloring
 run_ex07:
     TERM=xterm-256color cargo run -p ex07_style_theme
+
+# ex08 — App architecture: Event→Action→App::update→view (Elm/TEA), testable update
+run_ex08:
+    TERM=xterm-256color cargo run -p ex08_app_architecture

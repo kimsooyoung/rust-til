@@ -1,0 +1,11 @@
+[package]
+name = "ex08_app_architecture"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+ratatui.workspace = true
+crossterm.workspace = true
+anyhow.workspace = true
+shared.workspace = true
