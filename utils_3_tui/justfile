@@ -17,8 +17,11 @@
 #   run_ex06  — Data-viz widgets: Gauge, LineGauge, Sparkline, Chart, BarChart
 #   run_ex07  — Style & theme: Style/Color/Modifier, a reusable Theme, thresholds
 #   run_ex08  — App architecture: Event→Action→update→view (Elm/TEA), testable update
+#   run_ex09  — Async loop: tokio::select! multiplexing events, a tick, and a data channel
+#   run_ex10  — Capstone: async robot monitor dashboard (System tab; GPU)
 #
-# More lessons (run_ex09 …) will be added here as the course grows.
+# ex10 is the capstone — the last lesson — pulling every concept together into a
+# live, async robot-monitor dashboard.
 
 set shell := ['bash', '-cu']
 
@@ -68,3 +71,11 @@ run_ex07:
 # ex08 — App architecture: Event→Action→App::update→view (Elm/TEA), testable update
 run_ex08:
     TERM=xterm-256color cargo run -p ex08_app_architecture
+
+# ex09 — Async loop: tokio::select! over an EventStream, a tick timer, and an mpsc data channel
+run_ex09:
+    TERM=xterm-256color cargo run -p ex09_async_tokio_loop
+
+# ex10 — Capstone: async robot monitor (System tab + GPU; Robot tab in pass 2b)
+run_ex10:
+    TERM=xterm-256color cargo run -p ex10_robot_monitor

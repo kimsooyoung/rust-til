@@ -1,0 +1,26 @@
+[package]
+name = "ex10_robot_monitor"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+anyhow.workspace = true
+ratatui.workspace = true
+crossterm.workspace = true
+shared.workspace = true
+sysinfo.workspace = true
+tokio.workspace = true
+futures.workspace = true
+
+# IOKit / CoreFoundation FFI is only meaningful on macOS. Gating the deps
+# behind this target table keeps Linux/Windows builds free of Apple-only
+# crates — the `gpu` module's non-macOS path compiles with zero FFI deps.
+[target.'cfg(target_os = "macos")'.dependencies]
+io-kit-sys.workspace = true
+core-foundation.workspace = true
+core-foundation-sys.workspace = true
+mach2.workspace = true

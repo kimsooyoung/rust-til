@@ -10,6 +10,8 @@ members = [
     "ex06_dataviz_widgets",
     "ex07_style_theme",
     "ex08_app_architecture",
+    "ex09_async_tokio_loop",
+    "ex10_robot_monitor",
 ]
 
 [workspace.package]
@@ -19,7 +21,20 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 ratatui = "0.29"
-crossterm = "0.28"
+crossterm = { version = "0.28", features = ["event-stream"] }
 anyhow = "1"
 sysinfo = "0.39"
 shared = { path = "shared" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+futures = "0.3"
+
+# macOS-only FFI deps for the ex10 GPU backend (IOKit + CoreFoundation).
+# Declared workspace-wide for version consistency; ex10 consumes them only
+# under a `cfg(target_os = "macos")` target table, so non-macOS builds never
+# pull them in.
+io-kit-sys = "0.5"
+core-foundation = "0.10"
+core-foundation-sys = "0.8"
+# Pinned to match io-kit-sys 0.5's mach2 so KERN_SUCCESS / kern_return_t come
+# from the same crate version (and we don't compile two copies of mach2).
+mach2 = "0.5"
