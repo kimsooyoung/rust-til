@@ -4,17 +4,21 @@
 //! [`project_notes::append_timestamp`].
 
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
 fn main() -> Result<()> {
-    let args: Vec<String> = env::args().collect();
-    if args.len() < 2 {
-        eprintln!("Usage: cargo run -- <filename>");
+    let mut args = env::args_os();
+    let argv0 = args.next().map(PathBuf::from);
+    let program = argv0
+        .as_deref()
+        .and_then(Path::file_name)
+        .map_or_else(|| "project_notes".into(), |n| n.to_string_lossy());
+    let Some(filename) = args.next().map(PathBuf::from) else {
+        eprintln!("Usage: {program} <filename>");
         std::process::exit(1);
-    }
-    let filename = PathBuf::from(&args[1]);
+    };
     println!("filename: {}", filename.display());
     project_notes::append_timestamp(&filename)
 }

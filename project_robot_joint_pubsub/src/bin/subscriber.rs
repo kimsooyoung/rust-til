@@ -4,14 +4,23 @@
 //! - Loads an MJCF model from disk (supports `<include .../>`).
 //! - Starts MuJoCo's C++ viewer (via `mujoco-rs` `cpp-viewer` feature).
 //! - Receives `RobotState` messages and applies joint positions/velocities into `MjData`.
-//! - Each loop: sync viewer state → render UI → run `mj_forward` (no time integration).
+//! - Each loop: drain to newest message → sync viewer → render UI → run `mj_forward`
+//!   (no time integration).
+//!
+//! ## Latency
+//! This is a pose viewer, not a recorder: only the most recent sample matters.
+//! The socket is put in `conflate` mode (ZMQ keeps a single message) and each
+//! frame drains the queue to the newest frame, so the displayed pose cannot
+//! fall behind real time if the publisher outruns the render loop.
 
 use anyhow::Result;
 use clap::Parser;
-use project_robot_joint_pubsub::RobotState;
+use project_robot_joint_pubsub::decode;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
+use tracing::{error, info, trace, warn};
+use tracing_subscriber::EnvFilter;
 use zmq::Context;
 
 use mujoco_rs::cpp_viewer::MjViewerCpp;
@@ -36,17 +45,25 @@ struct Cli {
 }
 
 fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
     let cli = Cli::parse();
 
-    println!("👂 Starting Robot Joint Angles Subscriber with MuJoCo Visualization");
-    println!("🔌 Connecting to: {}", cli.connect);
-    println!("🎯 Topic filter: {}", cli.topic);
-    println!("📄 Model: {}", cli.model.display());
+    info!(
+        connect = %cli.connect,
+        topic = %cli.topic,
+        model = %cli.model.display(),
+        "starting subscriber with MuJoCo visualization"
+    );
 
-    // Load MuJoCo model and create data
-    println!("📦 Loading MuJoCo model...");
+    // Load MuJoCo model and create data.
     // Use `from_xml(path)` (file-based) so MuJoCo can resolve `<include file="..."/>`
     // relative to the MJCF file location.
+    info!("loading MuJoCo model");
     let model_path = std::fs::canonicalize(&cli.model).map_err(|e| {
         anyhow::anyhow!(
             "Failed to resolve model path '{}': {e}",
@@ -73,88 +90,84 @@ fn main() -> Result<()> {
         }
     }
 
-    // Launch MuJoCo C++ viewer
-    println!("🎬 Launching MuJoCo C++ viewer...");
+    info!("launching MuJoCo C++ viewer");
     let mut viewer = MjViewerCpp::launch_passive(&model, &data, 100);
 
-    // Get timestep from model
     let timestep = model.opt().timestep;
 
-    // Connect to ZMQ publisher
-    println!("📡 Connecting to ZMQ publisher...");
+    info!("connecting to ZMQ publisher");
     let ctx = Context::new();
     let socket = ctx.socket(zmq::SUB)?;
+    // `conflate` must be set BEFORE `connect`: ZMQ then keeps only the newest
+    // message, which is the correct policy for a pose stream.
+    socket.set_conflate(true)?;
     socket.connect(&cli.connect)?;
     socket.set_subscribe(cli.topic.as_bytes())?;
 
-    // Set socket to non-blocking so we can check for messages without blocking the viewer
-    socket.set_rcvtimeo(10)?; // 10ms timeout
+    info!("ready, waiting for joint data");
 
-    println!("✅ Ready! Waiting for joint data and visualizing...\n");
-
-    let mut last_received_timestamp = 0u64;
-
-    // Main loop: check for ZMQ messages and update simulation
+    // Main loop: apply the newest available pose and render.
     while viewer.running() {
-        // Try to receive a message (non-blocking)
-        match socket.recv_string(zmq::DONTWAIT) {
-            Ok(Ok(msg)) => {
-                // Split topic and JSON data
-                if let Some((topic, json_data)) = msg.split_once(' ') {
-                    if topic == cli.topic {
-                        match serde_json::from_str::<RobotState>(json_data) {
-                            Ok(robot_state) => {
-                                // Update only if we have new data
-                                if robot_state.timestamp > last_received_timestamp {
-                                    last_received_timestamp = robot_state.timestamp;
-
-                                    // Apply joint updates by name.
-                                    //
-                                    // Notes:
-                                    // - Many hand joints are hinge joints (1 DoF): `qpos[0]` is the angle, `qvel[0]` is angular velocity.
-                                    // - For more complex joints (e.g., `free` or `ball`), this simplistic mapping won't be sufficient.
-                                    //   We intentionally "best-effort" update only the first DoF if present.
-                                    let mut _updated = 0usize;
-                                    for joint in &robot_state.joints {
-                                        let Some(joint_info) = joint_cache.get(&joint.joint_name)
-                                        else {
-                                            continue;
-                                        };
-
-                                        let mut view = joint_info.view_mut(&mut data);
-                                        if let Some(qpos0) = view.qpos.get_mut(0) {
-                                            *qpos0 = joint.angle_rad;
-                                        }
-                                        if let Some(qvel0) = view.qvel.get_mut(0) {
-                                            *qvel0 = joint.velocity;
-                                        }
-                                        _updated += 1;
-                                    }
-
-                                    // Intentionally no per-message logging here:
-                                    // printing at high frequency significantly slows down the render loop,
-                                    // and this subscriber is intended for real-time visualization.
-                                }
-                            }
-                            Err(e) => {
-                                eprintln!("❌ Failed to parse JSON: {}", e);
-                            }
-                        }
-                    }
+        // Drain to the newest frame. `conflate` above is the primary defense
+        // (ZMQ keeps only the newest message); this loop is a cheap backstop for
+        // transports that do not honor conflate — redundant but harmless.
+        //
+        // Note there is deliberately no `seq` monotonicity guard: TCP preserves
+        // ordering and conflate + drain already mean "newest only", whereas a
+        // high-water mark would make the viewer permanently deaf after a
+        // publisher restart (publishers restart `seq` at 1).
+        let mut latest = None;
+        loop {
+            match socket.recv_string(zmq::DONTWAIT) {
+                Ok(Ok(msg)) => latest = Some(msg),
+                Ok(Err(_)) => warn!("discarding frame with invalid UTF-8"),
+                Err(zmq::Error::EAGAIN) => break,
+                Err(e) => {
+                    error!(error = %e, "ZMQ receive error");
+                    break;
                 }
-            }
-            Ok(Err(_)) => {
-                // No message available, continue with simulation
-            }
-            Err(zmq::Error::EAGAIN) => {
-                // Timeout - no message available, continue
-            }
-            Err(e) => {
-                eprintln!("❌ ZMQ receive error: {}", e);
             }
         }
 
-        // Sync and render C++ viewer (sync doesn't take parameters, render needs explicit call)
+        if let Some(msg) = latest {
+            match decode(&cli.topic, &msg) {
+                Some(Ok(robot_state)) => {
+                    // Apply joint updates by name.
+                    //
+                    // Notes:
+                    // - Many hand joints are hinge joints (1 DoF): `qpos[0]` is the angle,
+                    //   `qvel[0]` is angular velocity.
+                    // - For more complex joints (e.g. `free` or `ball`), this simplistic
+                    //   mapping won't be sufficient. We intentionally "best-effort" update
+                    //   only the first DoF if present.
+                    for joint in &robot_state.joints {
+                        let Some(joint_info) = joint_cache.get(&joint.joint_name) else {
+                            continue;
+                        };
+
+                        let mut view = joint_info.view_mut(&mut data);
+                        if let Some(qpos0) = view.qpos.get_mut(0) {
+                            *qpos0 = joint.angle_rad;
+                        }
+                        if let Some(qvel0) = view.qvel.get_mut(0) {
+                            *qvel0 = joint.velocity;
+                        }
+                    }
+
+                    // Deliberately `trace!` and not `info!`: logging at publish rate
+                    // measurably slows the render loop. Enable with RUST_LOG=trace.
+                    trace!(
+                        seq = robot_state.seq,
+                        joints = robot_state.joints.len(),
+                        "applied"
+                    );
+                }
+                Some(Err(e)) => error!(error = %e, "failed to parse JSON payload"),
+                None => {} // Frame for another topic (SUB filters by prefix).
+            }
+        }
+
+        // Sync and render C++ viewer (sync doesn't take parameters, render needs explicit call).
         // Order: sync -> render -> forward -> sleep
         viewer.sync();
         viewer.render(true); // render on screen and update the fps timer
@@ -163,10 +176,10 @@ fn main() -> Result<()> {
         // `forward()` updates all derived quantities (kinematics/dynamics) from the current state.
         data.forward();
 
-        // Sleep to match simulation timestep
+        // Sleep to match simulation timestep.
         std::thread::sleep(Duration::from_secs_f64(timestep));
     }
 
-    println!("👋 Viewer closed. Exiting...");
+    info!("viewer closed, exiting");
     Ok(())
 }

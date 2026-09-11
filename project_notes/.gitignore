@@ -2,5 +2,4 @@
 # The CLI creates whatever filename you pass it; ignore the common ones
 # plus a couple of historical stragglers from prior runs.
 notes.txt
-My
 *.notes.txt

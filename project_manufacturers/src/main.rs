@@ -7,12 +7,11 @@ use std::env;
 
 use anyhow::Result;
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")] // one sequential GET; a worker pool is pure startup cost
 async fn main() -> Result<()> {
-    let args: Vec<String> = env::args().collect();
-    if args.len() < 2 {
-        println!("Usage: cargo run -- <manufacturer>");
-        return Ok(());
-    }
-    project_manufacturers::run(&args[1]).await
+    let Some(keyword) = env::args().nth(1) else {
+        eprintln!("Usage: cargo run -- <manufacturer>");
+        std::process::exit(2);
+    };
+    project_manufacturers::run(&keyword).await
 }

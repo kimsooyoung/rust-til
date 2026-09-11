@@ -33,6 +33,9 @@ just run BMW
 just watch BMW  # cargo-watch wrapper around `run`
 ```
 
+Without `just`, the plain Cargo equivalent is `cargo run -- BMW`. Running with
+no argument prints `Usage: cargo run -- <manufacturer>` to stderr and exits 2.
+
 The keyword is matched against multiple fields, so `just run Germany`
 returns every German manufacturer, and `just run BMW` returns both `BMW`
 and `BMW of North America, LLC`.

@@ -2,7 +2,7 @@
 # Build script for MuJoCo with C++ viewer support for mujoco-rs
 # This builds the modified MuJoCo library required for cpp-viewer feature
 
-set -e
+set -euo pipefail
 
 echo "🔨 Building MuJoCo with C++ viewer support for mujoco-rs"
 echo "=========================================================="
@@ -39,19 +39,29 @@ fi
 
 echo "📂 Building MuJoCo from $MUJOCO_DIR"
 
-# Create build directory
+# `--no-as-needed` is GNU ld only; Apple's ld rejects it.
+EXTRA_LINKER_FLAGS=""
+if [[ "$(uname)" == "Linux" ]]; then
+    EXTRA_LINKER_FLAGS="-Wl,--no-as-needed"
+fi
+
+# Everything below runs inside the build directory; the subshell keeps the
+# caller's cwd intact so anything appended to this script still works.
+(
 cd "$MUJOCO_DIR"
 mkdir -p build
 cd build
 
-# Configure CMake for static build with MuJoCo's simulate support library
+# Configure CMake for static build with MuJoCo's simulate support library.
+# NOTE: the option is MUJOCO_BUILD_EXAMPLES (CMake silently ignores unknown -D,
+# so the previous MUJO_BUILD_EXAMPLES typo was building examples anyway).
 echo "⚙️  Configuring CMake..."
 cmake \
     -DBUILD_SHARED_LIBS=OFF \
     -DMUJOCO_HARDEN=OFF \
     -DCMAKE_BUILD_TYPE=Release \
-    -DMUJO_BUILD_EXAMPLES=OFF \
-    -DCMAKE_EXE_LINKER_FLAGS="-Wl,--no-as-needed" \
+    -DMUJOCO_BUILD_EXAMPLES=OFF \
+    -DCMAKE_EXE_LINKER_FLAGS="$EXTRA_LINKER_FLAGS" \
     ..
 
 # Build the simulate support library target.
@@ -107,3 +117,4 @@ echo ""
 echo "3. Remove auto-download-mujoco feature (not compatible with static linking)"
 echo ""
 echo "Library directory: $LIB_DIR"
+)
