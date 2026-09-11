@@ -2,6 +2,7 @@
 name = "project_inventory_system"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.85"
 description = "Cursive TUI inventory app that persists products to a local JSON file."
 license = "MIT OR Apache-2.0"
 readme = "README.md"

@@ -10,6 +10,13 @@ are persisted to `inventory.json` in the current working directory.
 - Delete a product by its 1-based ID.
 - Quit.
 
+Product IDs are **1-based positions in the stored list**, not stable keys:
+deleting an item shifts every subsequent ID down by one, so re-check "Show
+All" before each delete.
+
+If `inventory.json` exists but cannot be read or parsed, the app exits with an
+error instead of starting empty (which would overwrite it on the next save).
+
 State is read from `inventory.json` on startup and rewritten on every
 mutation, so a single file is the source of truth.
 
