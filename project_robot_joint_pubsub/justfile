@@ -25,9 +25,13 @@ build:
 build-release:
     @cd "{{justfile_directory()}}" && cargo build --release
 
-# Lint with clippy (deny warnings)
+# Lint with clippy (deny warnings). CI-runnable: no native MuJoCo required.
 clippy:
-    @cd "{{justfile_directory()}}" && cargo clippy --all-targets --all-features -- -D warnings
+    @cd "{{justfile_directory()}}" && cargo clippy --all-targets -- -D warnings
+
+# Lint including the MuJoCo/egui binaries. Requires native MuJoCo on the host.
+clippy-mujoco:
+    @cd "{{justfile_directory()}}" && cargo clippy --all-targets --features mujoco -- -D warnings
 
 # Format with rustfmt
 fmt:
@@ -37,9 +41,13 @@ fmt:
 fmt-check:
     @cd "{{justfile_directory()}}" && cargo fmt --all -- --check
 
-# Tests
+# Tests. CI-runnable: no native MuJoCo required.
 test:
-    @cd "{{justfile_directory()}}" && cargo test --all-features
+    @cd "{{justfile_directory()}}" && cargo test
+
+# Tests including the MuJoCo/egui binaries. Requires native MuJoCo on the host.
+test-mujoco:
+    @cd "{{justfile_directory()}}" && cargo test --features mujoco
 
 # Build MuJoCo (modified) with C++ viewer support.
 # This runs the repo-provided script and prints the resulting library directory.
@@ -53,10 +61,9 @@ mujoco-export-hint:
       echo "Run this in your shell (cannot be persisted by just):" && \
       echo "  export MUJOCO_STATIC_LINK_DIR=\"$(realpath ../mujoco-rs/mujoco/build/lib)\""
 
-# Run publisher with MUJOCO_DOWNLOAD_DIR set (used by mujoco-rs when auto-download is enabled).
-# This keeps downloaded artifacts inside `project_robot_joint_pubsub/mujoco_libs` in dev.
+# Run the headless publisher. Needs no MuJoCo (default feature set).
 run-robot-publisher:
-    @cd "{{justfile_directory()}}" && MUJOCO_DOWNLOAD_DIR="$(realpath mujoco_libs)" cargo run --bin publisher
+    @cd "{{justfile_directory()}}" && cargo run --bin publisher
 
 # Run GUI publisher (egui sliders) that publishes hand joint angles.
 # This binary needs MuJoCo available at link time, so `MUJOCO_STATIC_LINK_DIR` must be set.
@@ -69,7 +76,7 @@ run-robot-publisher-gui:
         echo "      export MUJOCO_STATIC_LINK_DIR=\"$(realpath ../mujoco-rs/mujoco/build/lib)\""; \
         exit 1; \
       fi && \
-      env MUJOCO_STATIC_LINK_DIR="${MUJOCO_STATIC_LINK_DIR:-}" cargo run --bin publisher_joint_slider_gui_eframe
+      env MUJOCO_STATIC_LINK_DIR="${MUJOCO_STATIC_LINK_DIR:-}" cargo run --features mujoco --bin publisher_joint_slider_gui_eframe
 
 # Run subscriber with MUJOCO_STATIC_LINK_DIR set (for C++ viewer / libsimulate static linking).
 # This avoids the pkg-config lookup for `mujoco.pc`.
@@ -82,7 +89,7 @@ run-robot-subscriber:
         echo "      export MUJOCO_STATIC_LINK_DIR=\"$(realpath ../mujoco-rs/mujoco/build/lib)\""; \
         exit 1; \
       fi && \
-      env MUJOCO_STATIC_LINK_DIR="${MUJOCO_STATIC_LINK_DIR:-}" cargo run --bin subscriber
+      env MUJOCO_STATIC_LINK_DIR="${MUJOCO_STATIC_LINK_DIR:-}" cargo run --features mujoco --bin subscriber
 
 # Watch publisher (rebuild + run on changes).
 watch-robot-publisher:
@@ -98,4 +105,4 @@ watch-robot-subscriber:
         echo "      export MUJOCO_STATIC_LINK_DIR=\"$(realpath ../mujoco-rs/mujoco/build/lib)\""; \
         exit 1; \
       fi && \
-      env MUJOCO_STATIC_LINK_DIR="${MUJOCO_STATIC_LINK_DIR:-}" cargo-watch -qc -x "run --bin subscriber" -x clippy
+      env MUJOCO_STATIC_LINK_DIR="${MUJOCO_STATIC_LINK_DIR:-}" cargo-watch -qc -x "run --features mujoco --bin subscriber" -x clippy

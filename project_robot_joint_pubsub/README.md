@@ -1,23 +1,30 @@
-# Robot Joint Angles Pub/Sub with Tokio and ZMQ
+# Robot Joint Angles Pub/Sub over ZMQ
 
-A robotics project demonstrating asynchronous publish/subscribe messaging for robot joint angles using Tokio and ZeroMQ (ZMQ).
+Publish/subscribe messaging for robot joint angles over ZeroMQ, with an optional
+MuJoCo viewer subscriber and an egui slider publisher.
 
-## Features
+## Binaries
 
-- **Publisher**: Simulates a robot arm sending joint angles periodically
-- **Subscriber**: Receives and displays joint angle data in real-time
-- **6-DOF Robot Arm Simulation**: Simulates realistic joint angles for a 6-degree-of-freedom robot arm
-- **Async/Await**: Uses Tokio for asynchronous operations
-- **ZMQ Pub/Sub**: Uses ZeroMQ PUB/SUB pattern for messaging
-- **JSON Serialization**: Joint data is serialized as JSON for easy integration
+| Binary | Needs MuJoCo? | What it does |
+| --- | --- | --- |
+| `publisher` | no | Headless: publishes one simulated `ball_joint` sample on a fixed, drift-free cadence |
+| `subscriber` | yes (`--features mujoco`) | Applies received joint angles into MuJoCo and renders the C++ viewer |
+| `publisher_joint_slider_gui_eframe` | yes (`--features mujoco`) | egui sliders + hand presets driving a ProHand MJCF model |
+
+The `mujoco` cargo feature gates `mujoco-rs` and `eframe`. **Without it**, the
+crate (library + `publisher` + tests) builds, lints and tests anywhere — no
+native MuJoCo required. That is the CI-runnable slice.
 
 ## Data Structure
 
-Each message contains:
-- **Robot ID**: Identifier for the robot
-- **Timestamp**: Message sequence number
-- **Joints**: Array of joint data including:
-  - Joint name (e.g., "shoulder_pan", "elbow")
+Each frame is the string `"{topic} {json}"`, built and parsed by
+`encode` / `decode` in `src/lib.rs` — the single definition of the wire format.
+The JSON payload is a `RobotState`:
+
+- **robot_id**: Identifier for the robot
+- **seq**: Monotonic publisher-side sequence number (NOT a wall-clock time)
+- **joints**: Array of joint data including:
+  - Joint name (e.g. `"ball_joint"` from `publisher`, or `"L/i1_MCP"` from the GUI publisher)
   - Angle in radians
   - Velocity in rad/s
   - Torque in N⋅m
@@ -66,8 +73,7 @@ This project uses MuJoCo physics simulation library with **C++ viewer support**.
    just run-robot-subscriber
 
    # Or manually:
-   cargo build --bin subscriber
-   cargo run --bin subscriber
+   cargo run --features mujoco --bin subscriber
    ```
 
 **Note:**
@@ -84,16 +90,17 @@ This project uses MuJoCo physics simulation library with **C++ viewer support**.
 # From inside `project_robot_joint_pubsub/`:
 just build          # cargo build (dev profile)
 just build-release  # cargo build --release
-just clippy         # cargo clippy --all-targets --all-features -- -D warnings
+just clippy         # cargo clippy --all-targets -- -D warnings      (no MuJoCo needed)
 just fmt-check      # cargo fmt --all -- --check
-just test           # cargo test --all-features
+just test           # cargo test                                     (no MuJoCo needed)
+
+# Same gates including the MuJoCo binaries (requires native MuJoCo on the host):
+just clippy-mujoco
+just test-mujoco
 
 # Or run the binaries directly (MuJoCo env handled by the recipe):
 just run-robot-publisher
 just run-robot-subscriber
-
-# Or manually:
-MUJOCO_DOWNLOAD_DIR="$(realpath mujoco_libs)" cargo build --release
 ```
 
 ### Run the Publisher
@@ -104,15 +111,15 @@ In one terminal, start the publisher:
 # Using justfile (recommended)
 just run-robot-publisher
 
-# Or with cargo directly
-MUJOCO_DOWNLOAD_DIR="$(realpath mujoco_libs)" cargo run --bin publisher
+# Or with cargo directly (no MuJoCo needed)
+cargo run --bin publisher
 ```
 
 Or with custom options:
 
 ```bash
 # Custom bind address and interval
-MUJOCO_DOWNLOAD_DIR="$(realpath mujoco_libs)" cargo run --bin publisher -- --bind tcp://*:5556 --interval 50
+cargo run --bin publisher -- --bind tcp://*:5556 --interval 50
 ```
 
 ### Run the Subscriber
@@ -123,77 +130,56 @@ In another terminal, start the subscriber:
 # Using justfile (recommended)
 just run-robot-subscriber
 
-# Or with cargo directly (requires LD_LIBRARY_PATH for subscriber)
-MUJOCO_DOWNLOAD_DIR="$(realpath mujoco_libs)" \
-LD_LIBRARY_PATH="$(realpath mujoco_libs/mujoco-3.3.7/lib):$LD_LIBRARY_PATH" \
-cargo run --bin subscriber
+# Or with cargo directly (needs MUJOCO_STATIC_LINK_DIR exported, see Setup)
+cargo run --features mujoco --bin subscriber
 ```
 
 Or with custom options:
 
 ```bash
 # Custom connect address and topic
-MUJOCO_DOWNLOAD_DIR="$(realpath mujoco_libs)" \
-LD_LIBRARY_PATH="$(realpath mujoco_libs/mujoco-3.3.7/lib):$LD_LIBRARY_PATH" \
-cargo run --bin subscriber -- --connect tcp://localhost:5556 --topic robot_joints
+cargo run --features mujoco --bin subscriber -- --connect tcp://localhost:5556 --topic robot_joints
 ```
 
-## Example Output
+## Logging
 
-**Publisher:**
-```
-🤖 Starting Robot Joint Angles Publisher
-📡 Binding to: tcp://*:5555
-⏱️  Publishing interval: 100ms
-⏳ Waiting for subscribers to connect...
-🚀 Publishing joint angles...
+Both binaries use `tracing` with an env filter, so verbosity is a runtime knob:
 
-📤 [1] Published state for robot_arm_001 with 6 joints
-📤 [2] Published state for robot_arm_001 with 6 joints
-...
+```bash
+RUST_LOG=info  cargo run --bin publisher   # per-sample publish lines
+RUST_LOG=warn  cargo run --bin publisher   # failures only
+RUST_LOG=trace cargo run --features mujoco --bin subscriber  # per-frame apply lines
 ```
 
-**Subscriber:**
-```
-👂 Starting Robot Joint Angles Subscriber
-🔌 Connecting to: tcp://localhost:5555
-🎯 Topic filter: robot_joints
-✅ Connected! Waiting for messages...
-
-📥 Received robot state:
-   Robot ID: robot_arm_001
-   Timestamp: 1
-   Joints (6):
-     - shoulder_pan: 0.000 rad (0.0°), vel: 0.100 rad/s, torque: 0.00 N⋅m
-     - shoulder_lift: 0.479 rad (27.4°), vel: 0.088 rad/s, torque: 4.76 N⋅m
-     - elbow: 0.841 rad (48.2°), vel: 0.054 rad/s, torque: -4.95 N⋅m
-     ...
-```
+The subscriber's render loop logs at `trace!` on purpose: logging at publish
+rate measurably slows rendering.
 
 ## Architecture
 
-- **Tokio**: Provides async runtime for concurrent operations
-- **ZMQ PUB/SUB**: Publisher sends messages to all subscribers
+- **ZMQ PUB/SUB**: Publisher sends frames to all subscribers; SUB filters by topic prefix
 - **JSON**: Human-readable and easy to integrate with other systems
-- **Topic Filtering**: Subscribers can filter by topic prefix
+- **Timing**: `publisher` sleeps to an absolute deadline (`start + n * interval`)
+  so its cadence does not drift with per-sample work
+- **Latency**: `subscriber` sets ZMQ `conflate` and drains to the newest frame each
+  render pass, so the displayed pose cannot lag behind the publisher
 
 ## Use Cases
 
 - Real-time robot state monitoring
 - Multi-client robot data distribution
 - Testing and simulation of robot communication
-- Learning async Rust and ZMQ patterns
+- Learning ZMQ pub/sub patterns in Rust
 - Integration with robot control systems
 
 ## Dependencies
 
-- `tokio`: Async runtime
 - `zmq`: ZeroMQ bindings
 - `serde` / `serde_json`: JSON serialization
 - `clap`: Command-line argument parsing
 - `anyhow`: Error handling
-- `mujoco-rs`: MuJoCo physics simulation library (with auto-download feature)
-- `zlib-rs`: Compression library (required by mujoco-rs)
+- `tracing` / `tracing-subscriber`: Structured, `RUST_LOG`-filterable logging
+- `mujoco-rs` *(feature `mujoco`)*: MuJoCo physics simulation library
+- `eframe` *(feature `mujoco`)*: egui GUI for the slider publisher
 
 ## Credits
 

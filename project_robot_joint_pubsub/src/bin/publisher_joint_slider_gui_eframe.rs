@@ -7,9 +7,9 @@
 //! - Publishes `RobotState` messages over ZMQ `PUB` at a fixed rate.
 //!
 //! ## Message format (wire protocol)
-//! The publisher sends a single ZMQ string message in the form:
-//! `"{topic} {json}"`, where `{json}` is a serialized `RobotState`.
-//! This matches the format used by `subscriber.rs`.
+//! Frames are built by [`project_robot_joint_pubsub::encode`] as
+//! `"{topic} {json}"`, where `{json}` is a serialized `RobotState` — the same
+//! single definition `subscriber.rs` decodes with.
 //!
 //! ## Environments
 //! - **Dev**: run this GUI publisher and the MuJoCo subscriber locally.
@@ -20,9 +20,13 @@ use anyhow::Result;
 use clap::Parser;
 use eframe::egui;
 use mujoco_rs::prelude::*;
-use project_robot_joint_pubsub::{JointAngles, RobotState};
+use project_robot_joint_pubsub::{
+    JointAngles, JointControl, RobotState, encode, set_joint_fraction_of_range, set_joint_value,
+};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use tracing::error;
+use tracing_subscriber::EnvFilter;
 use zmq::Context;
 
 /// Conservative fallback range (radians) for joints without limits in the model.
@@ -65,15 +69,6 @@ struct Cli {
     filter_prefix: Vec<String>,
 }
 
-#[derive(Debug, Clone)]
-struct JointControl {
-    name: String,
-    value_rad: f64,
-    min_rad: f64,
-    max_rad: f64,
-    last_sent_value_rad: f64,
-}
-
 struct GuiPublisherApp {
     cli: Cli,
     socket: zmq::Socket,
@@ -81,6 +76,8 @@ struct GuiPublisherApp {
     last_publish: Instant,
     seq: u64,
     joints: Vec<JointControl>,
+    /// Most recent publish failure, shown in the top bar. `None` while healthy.
+    last_error: Option<String>,
 }
 
 /// Hand pose presets for the ProHand MJCF joint naming scheme.
@@ -189,39 +186,6 @@ impl HandPreset {
     }
 }
 
-/// Returns true if `full` ends with the exact joint token boundary (e.g. `"/i1_MCP"` or `"i1_MCP"`).
-fn joint_name_matches_suffix(full: &str, token: &str) -> bool {
-    full == token || full.ends_with(&format!("/{token}")) || full.ends_with(token)
-}
-
-fn clamp_to_range(value: f64, min: f64, max: f64) -> f64 {
-    value.clamp(min, max)
-}
-
-/// Set a joint to a target value (radians), clamped to its MuJoCo range.
-fn set_joint_value(joints: &mut [JointControl], token: &str, target_rad: f64) {
-    for j in joints {
-        if joint_name_matches_suffix(&j.name, token) {
-            let v = clamp_to_range(target_rad, j.min_rad, j.max_rad);
-            j.value_rad = v;
-            j.last_sent_value_rad = v;
-        }
-    }
-}
-
-/// Set a joint to a value at a fraction of its range \([0, 1]\), where 1 means "near max".
-fn set_joint_fraction_of_range(joints: &mut [JointControl], token: &str, fraction: f64) {
-    let f = fraction.clamp(0.0, 1.0);
-    for j in joints {
-        if joint_name_matches_suffix(&j.name, token) {
-            let v = j.min_rad + f * (j.max_rad - j.min_rad);
-            let v = clamp_to_range(v, j.min_rad, j.max_rad);
-            j.value_rad = v;
-            j.last_sent_value_rad = v;
-        }
-    }
-}
-
 /// Neutral posture for most joints is 0.0 rad (if within range); otherwise clamp.
 fn set_joint_neutral(joints: &mut [JointControl], token: &str) {
     set_joint_value(joints, token, 0.0);
@@ -285,15 +249,21 @@ impl GuiPublisherApp {
             last_publish: Instant::now(),
             seq: 0,
             joints,
+            last_error: None,
         })
     }
 
-    fn publish_if_due(&mut self) {
-        if self.last_publish.elapsed() < self.publish_interval {
+    /// Publish the current pose. `force` bypasses the cadence check (used by
+    /// presets and the manual publish button) so the subscriber updates instantly.
+    fn publish_if_due(&mut self, force: bool) {
+        let elapsed = self.last_publish.elapsed();
+        if !force && elapsed < self.publish_interval {
             return;
         }
 
-        let dt = self.last_publish.elapsed().as_secs_f64().max(1e-9);
+        // A forced publish counts as at least one interval, otherwise a preset
+        // jump would report an enormous synthetic velocity.
+        let dt = elapsed.max(self.publish_interval).as_secs_f64();
         self.last_publish = Instant::now();
         self.seq += 1;
 
@@ -304,7 +274,7 @@ impl GuiPublisherApp {
                 let vel = (j.value_rad - j.last_sent_value_rad) / dt;
                 j.last_sent_value_rad = j.value_rad;
                 JointAngles {
-                    timestamp: self.seq,
+                    seq: self.seq,
                     joint_name: j.name.clone(),
                     angle_rad: j.value_rad,
                     velocity: vel,
@@ -314,22 +284,31 @@ impl GuiPublisherApp {
             .collect();
 
         let robot_state = RobotState {
-            timestamp: self.seq,
+            seq: self.seq,
             robot_id: self.cli.robot_id.clone(),
             joints,
         };
 
-        let Ok(json) = serde_json::to_string(&robot_state) else {
-            return;
-        };
-        let msg = format!("{} {}", self.cli.topic, json);
-        let _ = self.socket.send(&msg, 0);
+        // Never swallow a publish failure: a teleop control surface that looks
+        // live while nothing reaches the robot is the worst failure mode there is.
+        let result = encode(&self.cli.topic, &robot_state)
+            .map_err(|e| format!("serialize failed: {e}"))
+            .and_then(|frame| {
+                self.socket
+                    .send(&frame, 0)
+                    .map_err(|e| format!("ZMQ send failed: {e}"))
+            });
+
+        let seq = self.seq;
+        self.last_error = result.err().inspect(|msg| {
+            error!(error = %msg, seq, "publish failed");
+        });
     }
 }
 
 impl eframe::App for GuiPublisherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.publish_if_due();
+        self.publish_if_due(false);
 
         egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -337,10 +316,18 @@ impl eframe::App for GuiPublisherApp {
                 ui.separator();
                 ui.label(format!("Topic: {}", self.cli.topic));
                 ui.separator();
-                ui.label(format!("Hz: {}", self.cli.publish_hz.max(1)));
+                // Derived from the interval actually used, so the display can
+                // never disagree with the real cadence.
+                ui.label(format!(
+                    "Hz: {:.0}",
+                    1.0 / self.publish_interval.as_secs_f64()
+                ));
                 ui.separator();
                 ui.label(format!("Robot: {}", self.cli.robot_id));
             });
+            if let Some(err) = &self.last_error {
+                ui.colored_label(egui::Color32::RED, format!("⚠ Publish error: {err}"));
+            }
         });
 
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -364,9 +351,7 @@ impl eframe::App for GuiPublisherApp {
                     for p in presets {
                         if ui.button(p.label()).clicked() {
                             p.apply(&mut self.joints);
-                            // Force a publish regardless of cadence so the subscriber updates instantly.
-                            self.last_publish = Instant::now() - self.publish_interval;
-                            self.publish_if_due();
+                            self.publish_if_due(true);
                         }
                     }
                 });
@@ -385,9 +370,7 @@ impl eframe::App for GuiPublisherApp {
             ui.separator();
             ui.horizontal(|ui| {
                 if ui.button("Publish once now").clicked() {
-                    // Force a publish regardless of cadence.
-                    self.last_publish = Instant::now() - self.publish_interval;
-                    self.publish_if_due();
+                    self.publish_if_due(true);
                 }
                 if ui.button("Zero all joints").clicked() {
                     for j in &mut self.joints {
@@ -409,6 +392,14 @@ fn enumerate_joint_controls(model: &MjModel, filter_prefix: &[String]) -> Vec<Jo
     let limited = model.jnt_limited();
     let range = model.jnt_range();
 
+    // `--filter-prefix ""` (or a trailing comma) must mean "no filter", not
+    // "match nothing" — otherwise the GUI comes up with zero sliders.
+    let prefixes: Vec<&str> = filter_prefix
+        .iter()
+        .map(String::as_str)
+        .filter(|p| !p.is_empty())
+        .collect();
+
     let mut out = Vec::with_capacity(njnt);
 
     for id in 0..njnt {
@@ -419,11 +410,7 @@ fn enumerate_joint_controls(model: &MjModel, filter_prefix: &[String]) -> Vec<Jo
             continue;
         }
 
-        if !filter_prefix.is_empty()
-            && !filter_prefix
-                .iter()
-                .any(|p| !p.is_empty() && name.starts_with(p))
-        {
+        if !prefixes.is_empty() && !prefixes.iter().any(|p| name.starts_with(p)) {
             continue;
         }
 
@@ -432,7 +419,7 @@ fn enumerate_joint_controls(model: &MjModel, filter_prefix: &[String]) -> Vec<Jo
                 *DEFAULT_UNLIMITED_RANGE_RAD.start(),
                 *DEFAULT_UNLIMITED_RANGE_RAD.end(),
             ]);
-            let (a, b) = (r[0] as f64, r[1] as f64);
+            let (a, b) = (r[0], r[1]);
             if a.is_finite() && b.is_finite() && a < b {
                 (a, b)
             } else {
@@ -461,6 +448,12 @@ fn enumerate_joint_controls(model: &MjModel, filter_prefix: &[String]) -> Vec<Jo
 }
 
 fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
     let cli = Cli::parse();
 
     let native_options = eframe::NativeOptions {
